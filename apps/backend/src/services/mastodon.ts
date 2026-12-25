@@ -482,6 +482,18 @@ export interface Original {
   in_reply_to: string | null
 }
 
+export const originalGone = async (deps: Needs, uri: string): Promise<boolean> => {
+  const url = LINK.test(uri) ? URL.parse(uri) : null
+  if (url === null) return false
+
+  const found = await call(deps, url.host, `${url.pathname}${url.search}`, {
+    accept: ACTIVITY,
+    wait_ms: DOCUMENT_WAIT_MS,
+  })
+
+  return found?.status === 404 || found?.status === 410
+}
+
 export const originalOf = async (deps: Needs, uri: string): Promise<Original | undefined> => {
   const found = await documentAt(deps, uri)
   const actor = idOf(found?.attributedTo)

@@ -249,7 +249,7 @@ describe('signing in with a fediverse account', () => {
 
 describe('what a server or a stranger cannot do with sign-in', () => {
   test('a connect is shown to whoever signed in, and nothing is attached before they agree', async () => {
-    const { app, deps, fedi, person, through, choose, thread } = await setup()
+    const { app, deps, fedi, person, through, choose, thread, later } = await setup()
     const mallory = person('Mallory')
     const linked = () => deps.db.select().from(fediLink).all()
     const known = () => deps.db.select().from(identity).where(eq(identity.provider_id, 'mastodon')).all()
@@ -266,9 +266,19 @@ describe('what a server or a stranger cannot do with sign-in', () => {
 
     const declined = await through('victim', 'social.example', mallory, mallory, 'no')
     expect(declined.done.body).toContain('Nothing was connected.')
+    const handedBack = () => fedi.asked.filter((line) => line === 'POST social.example/oauth/revoke')
     expect(declined.claimed.statusCode).toBe(404)
-    expect(fedi.asked.filter((line) => line === 'POST social.example/oauth/revoke')).toHaveLength(1)
+    expect(handedBack()).toHaveLength(0)
     expect(linked()).toHaveLength(0)
+
+    later(16 * 60_000)
+    await app.inject({
+      method: 'POST',
+      url: '/api/auth/tickets',
+      headers: { origin: HOST },
+      payload: { site_id: 'blog' },
+    })
+    await settled(() => expect(handedBack()).toHaveLength(1))
 
     const stranger = await through('victim', 'social.example', mallory, { headers: { origin: HOST } })
     expect(stranger.claimed.statusCode).toBe(401)
@@ -291,6 +301,61 @@ describe('what a server or a stranger cannot do with sign-in', () => {
     expect(taken.statusCode).toBe(201)
     const again = await through('mallory', 'social.example', person('Nils'))
     expect(again.back.statusCode).toBe(409)
+  })
+
+  test('agreeing to one’s own connect does not carry someone else’s sign-in', async () => {
+    const { app, deps, fedi, person, start, choose, thread } = await setup()
+    const mallory = person('Mallory')
+    const made = await app.inject({
+      method: 'POST',
+      url: '/api/auth/tickets',
+      headers: mallory.headers,
+      payload: { site_id: 'blog', connect: true },
+    })
+    const { ticket, state } = made.json<{ ticket: string; state: string }>()
+    await start(state, 'social.example')
+
+    const tokens = () => fedi.asked.filter((line) => line === 'POST social.example/oauth/token').length
+    const before = tokens()
+    fedi.state.hold_tokens = true
+    const victim = app.inject({ url: `/auth/mastodon/callback?state=${state}&code=victim` })
+    await settled(() => expect(tokens()).toBe(before + 1))
+    fedi.state.hold_tokens = false
+
+    const own = await app.inject({ url: `/auth/mastodon/callback?state=${state}&code=mallory` })
+    const nonce = /name="nonce" value="([^"]+)"/.exec(own.body)?.[1] ?? ''
+    const agreed = await choose(state, nonce, 'yes')
+    const code = /data-pass="[^."]+\.([^"]+)"/.exec(agreed.body)?.[1] ?? ''
+    fedi.release()
+    expect((await victim).body).not.toContain('name="nonce"')
+
+    const claimed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/claim',
+      headers: mallory.headers,
+      payload: { ticket, code },
+    })
+    expect(claimed.statusCode).toBe(200)
+    expect(
+      deps.db
+        .select()
+        .from(fediLink)
+        .all()
+        .map((row) => row.access_token),
+    ).toEqual(['tok-mallory'])
+    expect((await thread(mallory)).me?.fediverse?.handle).toBe('mallory@example.social')
+  })
+
+  test('turning a connect down leaves a token that is in use alone', async () => {
+    const { fedi, person, signIn, through, post, sent } = await setup()
+    const victim = await signIn('victim')
+    const refused = await through('victim', 'social.example', person('Mallory'))
+    expect(refused.back.statusCode).toBe(409)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fedi.asked.filter((line) => line === 'POST social.example/oauth/revoke')).toHaveLength(0)
+
+    await post(victim, 'Still mine to post')
+    await sent(1)
   })
 
   test('a link with a server in it sends nobody onward', async () => {
@@ -316,10 +381,16 @@ describe('what a server or a stranger cannot do with sign-in', () => {
     await sent(1)
 
     const mallory = await signIn('mallory', 'evil.example')
-    fedi.state.post_uri = 'https://social.example/statuses/s1'
-    await post(mallory, 'Yours now')
-    await settled(() => expect(fedi.statuses).toHaveLength(2))
+    fedi.state.post_uri = 'https://social.example/statuses/unheard-of'
+    await post(mallory, 'From elsewhere')
     await settled(() => expect(warnings).toHaveLength(1))
+    expect(deps.db.select().from(fediStatus).all()).toHaveLength(1)
+
+    const nearby = await signIn('nearby')
+    fedi.state.post_uri = 'https://social.example/statuses/s1'
+    await post(nearby, 'Yours now')
+    await settled(() => expect(fedi.statuses).toHaveLength(3))
+    await settled(() => expect(warnings).toHaveLength(2))
 
     const shown = (await thread()).comments
     expect(shown.map((entry) => entry.id)).toContain(top.id)
@@ -568,6 +639,11 @@ describe('replies from the fediverse', () => {
     fedi.gone.add('r1')
     later(6 * 60_000)
     await read()
+    expect((await thread()).comments).toHaveLength(2)
+
+    fedi.withdraw('r1')
+    later(6 * 60_000)
+    await read()
     expect((await thread()).comments).toHaveLength(1)
   })
 
@@ -784,23 +860,58 @@ describe('replies from the fediverse', () => {
     expect(await queue('pending')).toHaveLength(1)
   })
 
+  test('listed under another post by another server are still shown where they belong', async () => {
+    const { fedi, signIn, post, thread, later, read, sent } = await setup()
+    const anna = await signIn('anna')
+    const mallory = await signIn('mallory', 'evil.example')
+    await post(mallory, 'Bait', { page_key: 'other', page_url: `${HOST}/other`, page_title: 'Other' })
+    await sent(1)
+    await post(anna, 'Top')
+    await sent(2)
+
+    const real = { ...fedi.reply('r1', 'erik', '<p>For Anna</p>') }
+    fedi.origin.set('https://elsewhere.example/statuses/r1', {
+      id: 'https://elsewhere.example/statuses/r1',
+      type: 'Note',
+      attributedTo: 'https://elsewhere.example/users/erik',
+      inReplyTo: 'https://social.example/statuses/s2',
+      content: '<p>For Anna</p>',
+    })
+    fedi.replies.set('s1', [real])
+    later(3 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(1)
+
+    fedi.replies.set('s2', [real])
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments.map((entry) => entry.html)).toEqual(['<p>Top</p>', '<p>For Anna</p>'])
+
+    fedi.replies.set('s1', [])
+    fedi.replies.set('s2', [])
+    fedi.gone.add('r1')
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(2)
+  })
+
   test('stop at two hundred under one post', async () => {
     const { fedi, signIn, post, later, read, deps, sent } = await setup()
     const anna = await signIn('anna')
     await post(anna, 'Top')
     await sent(1)
 
-    fedi.replies.set(
-      's1',
-      Array.from({ length: 230 }, (_, index) => ({
-        ...fedi.reply(`m${index}`, 'hugo', `<p>Number ${index}</p>`),
-        uri: `https://social.example/statuses/m${index}`,
-        url: `https://social.example/@hugo/m${index}`,
+    const batch = (from: number) =>
+      Array.from({ length: 150 }, (_, index) => ({
+        ...fedi.reply(`m${from + index}`, 'hugo', `<p>Number ${from + index}</p>`),
+        uri: `https://social.example/statuses/m${from + index}`,
+        url: `https://social.example/@hugo/m${from + index}`,
         account: { id: 'u-hugo', username: 'hugo', acct: 'hugo', url: 'https://social.example/@hugo' },
-      })),
-    )
+      }))
+    fedi.replies.set('s1', batch(0))
     later(3 * 60_000)
     await read()
+    fedi.replies.set('s1', batch(150))
     later(6 * 60_000)
     await read()
 

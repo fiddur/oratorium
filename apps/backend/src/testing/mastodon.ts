@@ -36,12 +36,14 @@ export const fakeMastodon = () => {
   const asked: string[] = []
   const origin = new Map<string, Json>()
   const held: (() => void)[] = []
+  const clients = new Map<string, string>()
   const state = {
     down: false,
     apps: 0,
     forgotten: false,
     refuse: false,
     hold_posts: false,
+    hold_tokens: false,
     username: '',
     origin_type: ACTIVITY,
     origin_down: false,
@@ -175,17 +177,18 @@ export const fakeMastodon = () => {
           }),
     '/.well-known/oauth-authorization-server': () =>
       answer(200, { scopes_supported: ['read', 'write', 'profile'] }),
-    '/api/v1/apps': () => {
+    '/api/v1/apps': (url) => {
       state.apps += 1
       state.forgotten = false
+      clients.set(url.host, `client-${state.apps}`)
 
       return answer(200, { client_id: `client-${state.apps}`, client_secret: 'secret-1' })
     },
     '/api/v2/instance': () =>
       answer(200, { domain: 'example.social', configuration: { statuses: { max_characters: 500 } } }),
-    '/oauth/token': (_url, init) => {
+    '/oauth/token': (url, init) => {
       const form = readForm(init)
-      if (state.forgotten || form.get('client_id') !== `client-${state.apps}`) {
+      if (state.forgotten || form.get('client_id') !== clients.get(url.host)) {
         return answer(401, { error: 'invalid_client' })
       }
       if (form.get('grant_type') === 'client_credentials') return answer(200, { access_token: 'tok-app' })
@@ -234,7 +237,10 @@ export const fakeMastodon = () => {
     if (state.down) return Promise.reject(new Error('down'))
 
     const answered = route(url, init)
-    const waits = state.hold_posts && init?.method === 'POST' && url.pathname === '/api/v1/statuses'
+    const waits =
+      init?.method === 'POST' &&
+      ((state.hold_posts && url.pathname === '/api/v1/statuses') ||
+        (state.hold_tokens && url.pathname === '/oauth/token'))
 
     return waits
       ? new Promise((resolve) => {
@@ -248,5 +254,9 @@ export const fakeMastodon = () => {
     for (const go of held.splice(0)) go()
   }
 
-  return { fetch, statuses, replies, gone, asked, state, origin, reply, release }
+  const withdraw = (id: string): void => {
+    origin.delete(`${ELSEWHERE}/statuses/${id}`)
+  }
+
+  return { fetch, statuses, replies, gone, asked, state, origin, reply, release, withdraw }
 }

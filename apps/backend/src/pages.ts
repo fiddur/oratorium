@@ -130,20 +130,20 @@ export const confirmPage = ({ state, nonce, account, person, host }: ConfirmView
     html`<div>
         <h1>Connect ${account}?</h1>
         <p class="quiet">
-          This was asked for by <strong>${person}</strong> on <strong>${host}</strong>. Go on only if that is
-          you.
+          Someone signed in on <strong>${host}</strong> under the name “<strong>${person}</strong>” asked for
+          this. That name is one they chose themselves. Go on only if that is you.
         </p>
       </div>
       <form class="list" method="post" action="/auth/connect">
         <input type="hidden" name="state" value="${state}" />
         <input type="hidden" name="nonce" value="${nonce}" />
-        <button class="idp" type="submit" name="choice" value="yes">Connect it to ${person}</button>
+        <button class="idp" type="submit" name="choice" value="yes">Connect</button>
         <button class="idp" type="submit" name="choice" value="no">Cancel</button>
       </form>
       <div class="small quiet">
         <p>
-          Connecting lets ${person} sign in here with ${account}, and post from it when they write a comment.
-          If someone sent you a link to this page, choose Cancel.
+          Connecting lets that person sign in here with ${account}, and post from it when they write a
+          comment. If someone sent you a link that led to this page, choose Cancel.
         </p>
       </div>`,
   )

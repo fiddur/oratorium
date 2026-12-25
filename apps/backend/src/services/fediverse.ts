@@ -87,9 +87,16 @@ export const fediverseOf = (db: Database, accountId: string): Fediverse | null =
   return link === undefined ? null : { handle: link.handle, url: link.profile_url }
 }
 
-const handBack = async (deps: Needs, link: LinkRow): Promise<void> => {
-  for (const app of deps.db.select().from(fediApp).where(eq(fediApp.host, link.host)).all()) {
-    await revoke(deps, link.host, app, link.access_token)
+export const handBack = async (deps: Needs, host: string, token: string): Promise<void> => {
+  const used = deps.db
+    .select({ account_id: fediLink.account_id })
+    .from(fediLink)
+    .where(and(eq(fediLink.host, host), eq(fediLink.access_token, token)))
+    .get()
+  if (used !== undefined) return
+
+  for (const app of deps.db.select().from(fediApp).where(eq(fediApp.host, host)).all()) {
+    await revoke(deps, host, app, token)
   }
 }
 
@@ -116,7 +123,7 @@ export const saveLink = (
     .values({ account_id: accountId, ...values })
     .onConflictDoUpdate({ target: fediLink.account_id, set: values })
     .run()
-  if (before !== undefined && before.access_token !== token) void handBack(deps, before)
+  if (before !== undefined) void handBack(deps, before.host, before.access_token)
 }
 
 export const dropLink = async (deps: Needs, accountId: string): Promise<void> => {
@@ -125,7 +132,7 @@ export const dropLink = async (deps: Needs, accountId: string): Promise<void> =>
 
   deps.db.delete(fediLink).where(eq(fediLink.account_id, accountId)).run()
 
-  await handBack(deps, link)
+  await handBack(deps, link.host, link.access_token)
 }
 
 export const statusOf = (db: Database, commentId: string): StatusRow | undefined =>

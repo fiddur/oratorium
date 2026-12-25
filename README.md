@@ -157,7 +157,7 @@ the stars if the site asks for them, the text without formatting, and the page's
 on a page is also a way to tell one's followers about that page.
 
 - A comment that is held goes out when it is approved. An edit changes the post, and deleting the
-  comment deletes the post.
+  comment deletes the post. Hiding a comment afterwards does not take its post down.
 - A reply on the page mentions the author of the top comment it sits under, and is threaded under that
   comment's post when both are on the same server. This is also so when it answers another reply
   there. Replies to a comment that was never posted stay on
@@ -173,8 +173,10 @@ on a page is also a way to tell one's followers about that page.
   copied.
 - A reply written on another server than the one the post is on is fetched from that other server
   before it is shown, so a server cannot put words in the mouth of someone elsewhere. Replies from
-  servers that refuse such requests ("authorized fetch") are left out; one whose server is away is
-  tried again after ten minutes, an hour and then daily.
+  servers that refuse such requests ("authorized fetch") are left out; one that cannot be confirmed
+  yet, because its server is away or the reply it answers has not arrived, is tried again after ten
+  minutes, an hour and then daily. Whether such a reply was deleted is also asked of its own server.
+- Replies to the posts of a blocked person are not read.
 - At most 200 replies are kept under one post and 500 a day are taken from one server. When a post is
   deleted on the fediverse the comment stays, but its replies there are no longer followed.
 

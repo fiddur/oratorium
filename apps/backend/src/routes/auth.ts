@@ -23,10 +23,10 @@ import {
   signInWith,
   toMe,
 } from '../services/accounts.ts'
-import { appFor, appOf, saveLink } from '../services/fediverse.ts'
+import { appFor, appOf, handBack, saveLink } from '../services/fediverse.ts'
 import { authorizeUrl, fetchProfile } from '../services/idp.ts'
 import { storeAvatar } from '../services/images.ts'
-import { authorizeAt, handleAt, placeOf, revoke, serverOf, tokenFor, whoAmI } from '../services/mastodon.ts'
+import { authorizeAt, handleAt, placeOf, serverOf, tokenFor, whoAmI } from '../services/mastodon.ts'
 import { addressKey, createPace } from '../services/pace.ts'
 import { publicProviders, redirectUri, usableProvider } from '../services/providers.ts'
 import { siteOf } from '../services/sites.ts'
@@ -67,6 +67,7 @@ type LoginRow = typeof login.$inferSelect
 
 interface Link {
   label: string
+  token: string
   save: (accountId: string) => void
   drop: () => void
 }
@@ -81,6 +82,8 @@ interface Holding {
   at: number
   agreed: boolean
 }
+
+const NO_LINK: Link = { label: '', token: '', save: () => undefined, drop: () => undefined }
 
 const REFUSALS = { sign_in: 401, expired: 410, taken: 409 } as const
 
@@ -163,6 +166,11 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
   const hold = (reply: FastifyReply, row: LoginRow, accountId: string, linked: Linked): FastifyReply => {
     const owner = ownerOf(db, row.provider_id, linked.subject)
     const person = accountOf(db, accountId)
+    if (pending(row.state) === undefined) {
+      linked.drop()
+
+      return show(reply, 400, failedPage('This sign-in link has run out.'))
+    }
     if (person === undefined || (owner !== undefined && owner !== accountId)) {
       linked.drop()
 
@@ -171,8 +179,10 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
 
     const at = now().getTime()
     const { token: nonce, token_hash: nonce_hash } = mintToken()
+    const earlier = connecting.get(row.state)
     letGo(at)
     connecting.set(row.state, { linked, nonce_hash, at, agreed: false })
+    earlier?.linked.drop()
 
     return show(
       reply,
@@ -187,19 +197,23 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     )
   }
 
-  const finish = (reply: FastifyReply, row: LoginRow, profile: Profile, link?: Link): FastifyReply => {
+  const finish = (
+    reply: FastifyReply,
+    row: LoginRow,
+    profile: Profile,
+    link: Link = NO_LINK,
+  ): FastifyReply => {
     if (row.connect_account_id !== null) {
       return hold(reply, row, row.connect_account_id, {
+        ...link,
         subject: profile.subject,
-        label: link?.label ?? profile.name ?? 'this account',
-        save: link?.save ?? (() => undefined),
-        drop: link?.drop ?? (() => undefined),
+        label: link.label || (profile.name ?? 'this account'),
       })
     }
 
     const account = signInWith(deps, row.provider_id, profile)
 
-    link?.save(account.id)
+    link.save(account.id)
     if (row.setup && !adminExists(db)) makeAdmin(deps, account.id)
     if (profile.avatar_url !== null && account.avatar_at === null) {
       void storeAvatar(deps, account.id, profile.avatar_url)
@@ -258,6 +272,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (!mayStart(addressKey(request.ip), at.getTime())) return fail(reply, 429, 'rate')
 
     makeRoom(at)
+    letGo(at.getTime())
     const { token: ticket, token_hash: ticket_hash } = mintToken()
     const state = mintToken().token
 
@@ -385,8 +400,13 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       },
       {
         label: `@${handle}`,
+        token,
         save: (accountId) => saveLink(deps, accountId, registered, actor, token, handle),
-        drop: () => void revoke(deps, registered.host, registered, token),
+        drop: () => {
+          if (![...connecting.values()].some((held) => held.linked.token === token)) {
+            void handBack(deps, registered.host, token)
+          }
+        },
       },
     )
   }

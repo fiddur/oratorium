@@ -22,7 +22,6 @@ import {
   contextOf,
   createComment,
   editComment,
-  ratingOf,
   removeComment,
   setStatus,
   threadOf,
@@ -95,11 +94,10 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
       const thread: Thread = {
         site: { id: row.id, name: row.name },
         ratings: row.ratings,
-        rating_summary: row.ratings ? ratingOf(db, row.id, key) : null,
         me: viewer === undefined ? null : toMe(config, viewer),
         can_moderate: canModerate(db, row.id, viewer),
         providers: publicProviders(deps),
-        comments: threadOf(deps, row.id, key, viewer),
+        ...threadOf(deps, row, key, viewer),
         source_url: config.source_url,
       }
 

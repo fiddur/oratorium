@@ -132,7 +132,6 @@ export const comment = sqliteTable(
       .notNull()
       .default('local'),
     status: text('status', { enum: commentStatuses }).notNull(),
-    rating: integer('rating'),
     removed_at: text('removed_at'),
     created_at: text('created_at').notNull(),
   },
@@ -152,6 +151,7 @@ export const commentVersion = sqliteTable(
       .references(() => comment.id, { onDelete: 'cascade' }),
     markdown: text('markdown').notNull(),
     html: text('html').notNull(),
+    rating: integer('rating'),
     held: integer('held', { mode: 'boolean' }).notNull().default(false),
     created_at: text('created_at').notNull(),
   },

@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "d188c0e7-5447-48b0-919b-eb93edbaf3f3",
+  "id": "6febfb2f-1cff-4263-b2db-87bf75d2dd7e",
   "prevIds": ["f5e059cc-1d89-45b7-af7e-27129a6a92e2"],
   "ddl": [
     {
@@ -219,16 +219,6 @@
       "table": "comment"
     },
     {
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "rating",
-      "entityType": "columns",
-      "table": "comment"
-    },
-    {
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -285,6 +275,16 @@
       "default": null,
       "generated": null,
       "name": "html",
+      "entityType": "columns",
+      "table": "comment_version"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "rating",
       "entityType": "columns",
       "table": "comment_version"
     },

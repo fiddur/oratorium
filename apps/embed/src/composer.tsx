@@ -2,7 +2,7 @@ import type { Comment, Me, Thread } from '@oratorium/shared'
 import type { JSX } from 'preact'
 
 import { MARKDOWN_MAX } from '@oratorium/shared'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
 import type { Result } from './api.ts'
 import type { PageInfo, Shared } from './context.ts'
@@ -335,26 +335,58 @@ const ratesStars = (thread: Thread, { editing, parent }: Props): boolean =>
 
 const Rate = ({ offered, rating, onRate }: RateProps) => {
   const { t, thread } = useShared()
+  const name = useId()
   if (!offered || thread.me === null) return null
 
   return (
-    <div class="rate" role="radiogroup" aria-label={t.rating}>
-      <span>{t.rating}</span>
+    <fieldset class="rate">
+      <legend>{t.rating}</legend>
       {[1, 2, 3, 4, 5].map((value) => (
-        <button
-          key={value}
-          type="button"
-          role="radio"
-          aria-checked={rating === value}
-          aria-label={t.stars(value)}
-          class={rating !== null && value <= rating ? 'star on' : 'star'}
-          onClick={() => onRate(rating === value ? null : value)}
-        >
-          ★
-        </button>
+        <label key={value} class={rating !== null && value <= rating ? 'star on' : 'star'}>
+          <input
+            type="radio"
+            name={name}
+            aria-label={t.stars(value)}
+            checked={rating === value}
+            onChange={() => onRate(value)}
+          />
+          <span aria-hidden="true">{rating !== null && value <= rating ? '★' : '☆'}</span>
+        </label>
       ))}
-    </div>
+      <label class="none">
+        <input type="radio" name={name} checked={rating === null} onChange={() => onRate(null)} />
+        {t.no_rating}
+      </label>
+    </fieldset>
   )
+}
+
+const starsKey = (key: string): string => `${key}:stars`
+
+const readStars = (key: string): number | null => {
+  try {
+    const kept = Number(localStorage.getItem(starsKey(key)))
+
+    return Number.isInteger(kept) && kept >= 1 && kept <= 5 ? kept : null
+  } catch {
+    return null
+  }
+}
+
+const useStars = (key: string, start: number | null) => {
+  const [rating, setRating] = useState(() => readStars(key) ?? start)
+
+  const rate = (value: number | null): void => {
+    setRating(value)
+    try {
+      if (value === null) localStorage.removeItem(starsKey(key))
+      else localStorage.setItem(starsKey(key), String(value))
+    } catch {
+      return
+    }
+  }
+
+  return { rating, rate }
 }
 
 const startRating = ({ editing }: Props): number | null => editing?.rating ?? null
@@ -431,7 +463,7 @@ export const Composer = (props: Props) => {
   const [problem, setProblem] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const [dropping, setDropping] = useState(false)
-  const [rating, setRating] = useState(startRating(props))
+  const { rating, rate } = useStars(draftKey(page, props), startRating(props))
   const rates = ratesStars(thread, props)
   const field = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -513,7 +545,7 @@ export const Composer = (props: Props) => {
 
     change('')
     setTab('write')
-    if (editing === undefined) setRating(null)
+    rate(editing === undefined ? null : rating)
     await reload()
     onDone()
   }
@@ -593,7 +625,7 @@ export const Composer = (props: Props) => {
         />
       </div>
 
-      <Rate offered={rates} rating={rating} onRate={setRating} />
+      <Rate offered={rates} rating={rating} onRate={rate} />
 
       {problem !== undefined && (
         <p class="problem" role="alert">

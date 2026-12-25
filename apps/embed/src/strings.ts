@@ -80,6 +80,7 @@ const en = {
   close: 'Close',
   by: 'Comments by',
   rating: 'Your rating',
+  no_rating: 'No rating',
   stars: (count: number) => (count === 1 ? '1 star' : `${count} stars`),
   rated: (count: number) => `${count} of 5 stars`,
   average: (average: string, count: number) =>
@@ -169,9 +170,10 @@ const sv: Strings = {
   close: 'Stäng',
   by: 'Kommentarer från',
   rating: 'Ditt betyg',
+  no_rating: 'Inget betyg',
   stars: (count) => (count === 1 ? '1 stjärna' : `${count} stjärnor`),
   rated: (count) => `${count} av 5 stjärnor`,
-  average: (average, count) => `${average} av 5 · ${count === 1 ? '1 betyg' : `${count} betyg`}`,
+  average: (average, count) => `${average} av 5 · ${count} betyg`,
 }
 
 export const stringsFor = (lang: string): Strings => (lang.toLowerCase().startsWith('sv') ? sv : en)

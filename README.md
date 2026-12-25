@@ -108,8 +108,9 @@ refused, and a sign-in made on one address cannot be used from another.
 ### Reviews with stars
 
 A site can ask for one to five stars with each new comment (Sites, "Reviews"). Replies carry no stars.
-The widget shows the average above the comments, counting each person once with their latest stars, and
-only comments readers can see.
+The widget shows the average above the comments, counting each person once, by their newest comment
+with stars, and only comments readers can see. Changing the stars is an edit like any other: it shows
+in the comment's history, and on a site that holds every comment it waits for approval again.
 
 The widget also tells the page what it loaded, so the page can show the numbers somewhere else:
 
@@ -120,7 +121,8 @@ document.addEventListener('oratorium:thread', (event) => {
 })
 ```
 
-`rating` is `null` when the site does not ask for stars or nobody has given any.
+`count` is the number of comments every reader can see. `rating` is `null` when the site does not ask
+for stars or nobody has given any.
 
 ## How people sign in
 

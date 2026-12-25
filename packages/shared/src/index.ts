@@ -72,6 +72,7 @@ export interface DiffPart {
 export interface VersionInfo {
   id: string
   created_at: string
+  rating: number | null
 }
 
 export interface Version extends VersionInfo {

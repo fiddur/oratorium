@@ -1002,7 +1002,60 @@ describe('ratings', () => {
     expect((await edit({ markdown: 'Tried it again' })).json<Comment>().rating).toBe(3)
     expect((await edit({ markdown: 'Tried it again', rating: 5 })).json<Comment>().rating).toBe(5)
     expect((await thread()).rating_summary).toEqual({ count: 1, average: 5 })
-    expect((await edit({ markdown: 'Tried it again', rating: null })).json<Comment>().rating).toBeNull()
+    const cleared = (await edit({ markdown: 'Tried it again', rating: null })).json<Comment>()
+    expect(cleared.rating).toBeNull()
+    expect(cleared.version_count).toBe(4)
     expect((await thread()).rating_summary).toBeNull()
+
+    const history = await app.inject({ url: `/api/comments/${made.id}/versions`, headers: { origin: HOST } })
+    expect(history.json<VersionInfo[]>().map((version) => version.rating)).toEqual([3, 3, 5, null])
+  })
+
+  test('changing only the stars is an edit like any other: held again, and refused when the history is full', async () => {
+    const { app, person, thread, admin, clock } = await setup({ ratings: true, moderation: 'all' })
+    const anna = person('Anna')
+    const made = (await rate(app, anna, 5)).json<Comment>()
+    const approve = () =>
+      app.inject({
+        method: 'POST',
+        url: `/api/comments/${made.id}/status`,
+        headers: { ...admin.headers, origin: OWN },
+        payload: { status: 'visible' },
+      })
+    const edit = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'PUT', url: `/api/comments/${made.id}`, headers: anna.headers, payload })
+
+    await approve()
+    expect((await thread()).rating_summary).toEqual({ count: 1, average: 5 })
+
+    const lowered = (await edit({ markdown: 'Tried it', rating: 1 })).json<Comment>()
+    expect(lowered.status).toBe('pending')
+    expect((await thread()).rating_summary).toBeNull()
+    await approve()
+    expect((await thread()).rating_summary).toEqual({ count: 1, average: 1 })
+
+    for (const round of Array.from({ length: 28 }, (_, index) => index)) {
+      clock.at += 3_600_000
+      await edit({ markdown: `Tried it ${round}` })
+    }
+    clock.at += 3_600_000
+    await approve()
+    const full = await edit({ markdown: 'Tried it 27', rating: 4 })
+    expect(full.statusCode).toBe(409)
+    expect((await thread()).rating_summary).toEqual({ count: 1, average: 1 })
+  })
+
+  test('switching reviews off puts the stars away, and a site update that does not name them keeps them', async () => {
+    const { app, person, thread, admin } = await setup({ ratings: true })
+    await rate(app, person('Anna'), 4)
+    const save = (body: Record<string, unknown>) =>
+      app.inject({ method: 'PUT', url: '/api/admin/sites/blog', headers: admin.headers, payload: body })
+    expect((await save(siteBody())).json<Site>().ratings).toBe(true)
+    expect((await thread()).comments[0]?.rating).toBe(4)
+
+    expect((await save(siteBody({ ratings: false }))).json<Site>().ratings).toBe(false)
+    const off = await thread()
+    expect(off.comments[0]?.rating).toBeNull()
+    expect(off.rating_summary).toBeNull()
   })
 })

@@ -72,7 +72,7 @@ export const createSite = (
           origins: input.origins,
           moderation: input.moderation,
           notify: input.notify,
-          ratings: input.ratings,
+          ratings: input.ratings ?? false,
           created_at: now().toISOString(),
         })
         .run()
@@ -99,7 +99,7 @@ export const updateSite = ({ db }: Needs, id: string, input: SiteInput): Site | 
         origins: input.origins,
         moderation: input.moderation,
         notify: input.notify,
-        ratings: input.ratings,
+        ...(input.ratings === undefined ? {} : { ratings: input.ratings }),
       })
       .where(eq(site.id, id))
       .run()

@@ -94,7 +94,7 @@ const run = async () => {
   expect(
     'the page shows the average of what readers see',
     await page.locator('.head .sum').innerText(),
-    '★★★★★ 4.0 of 5 · 1 rating',
+    '★ 4.0 of 5 · 1 rating',
   )
   expect(
     'a first comment waits for approval',

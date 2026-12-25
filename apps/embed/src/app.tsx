@@ -241,8 +241,10 @@ export const App = ({ api, page, t, lang, root }: Props) => {
       new CustomEvent('oratorium:thread', {
         bubbles: true,
         detail: {
-          count: answered.data.comments.filter((comment) => comment.tombstone === null).length,
-          rating: answered.data.rating_summary,
+          count: answered.data.comments.filter(
+            (comment) => comment.tombstone === null && comment.status === 'visible',
+          ).length,
+          rating: answered.data.rating_summary === null ? null : { ...answered.data.rating_summary },
         },
       }),
     )
@@ -381,7 +383,9 @@ export const App = ({ api, page, t, lang, root }: Props) => {
           <h2>{count === 0 ? t.none : t.comments(count)}</h2>
           {summary !== null && (
             <span class="sum">
-              <Stars rating={Math.round(summary.average)} />{' '}
+              <span class="stars" aria-hidden="true">
+                ★
+              </span>{' '}
               {t.average(summary.average.toLocaleString(lang, { minimumFractionDigits: 1 }), summary.count)}
             </span>
           )}

@@ -56,6 +56,8 @@ export type CommentInput = z.infer<typeof commentInputSchema>
 
 export const commentEditSchema = z.object({ markdown: markdownSchema, rating: ratingSchema.optional() })
 
+export type CommentEdit = z.infer<typeof commentEditSchema>
+
 export const renderInputSchema = z.object({
   markdown: z
     .string()
@@ -93,7 +95,7 @@ export const siteInputSchema = z.object({
   origins: z.array(originSchema).min(1).max(20),
   moderation: z.enum(moderationModes),
   notify: z.enum(notifyModes),
-  ratings: z.boolean().default(false),
+  ratings: z.boolean().optional(),
   owner_ids: z.array(z.string().max(40)).max(50).default([]),
 })
 

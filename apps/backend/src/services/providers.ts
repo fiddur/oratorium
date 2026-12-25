@@ -7,7 +7,7 @@ import type { Database } from '../db/client.ts'
 import type { Deps } from '../deps.ts'
 
 import { isUniqueViolation } from '../db/errors.ts'
-import { provider } from '../db/schema.ts'
+import { identity, provider } from '../db/schema.ts'
 
 type Needs = Pick<Deps, 'db' | 'config'>
 
@@ -100,10 +100,13 @@ export const updateProvider = (
   const known = providerOf(db, id)
   if (known === undefined || known.kind !== input.kind) return { error: 'missing' }
 
+  const issuer = input.kind === 'oidc' ? (input.issuer?.replace(/\/+$/, '') ?? null) : null
+  if (issuer !== known.issuer) db.delete(identity).where(eq(identity.provider_id, id)).run()
+
   db.update(provider)
     .set({
       label: input.label,
-      issuer: input.kind === 'oidc' ? (input.issuer?.replace(/\/+$/, '') ?? null) : null,
+      issuer,
       client_id: input.client_id,
       client_secret:
         input.client_secret === undefined || input.client_secret === ''
@@ -120,8 +123,11 @@ export const updateProvider = (
   return saved === undefined ? { error: 'missing' } : toProvider(deps, saved)
 }
 
-export const removeProvider = ({ db }: Pick<Deps, 'db'>, id: string): boolean =>
-  db.delete(provider).where(eq(provider.id, id)).run().changes > 0
+export const removeProvider = ({ db }: Pick<Deps, 'db'>, id: string): boolean => {
+  db.delete(identity).where(eq(identity.provider_id, id)).run()
+
+  return db.delete(provider).where(eq(provider.id, id)).run().changes > 0
+}
 
 export const orderProviders = ({ db }: Pick<Deps, 'db'>, ids: string[]): void => {
   db.transaction((tx) => {

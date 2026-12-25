@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import { diffWords } from './diff.ts'
 import { absoluteHtml, excerptOf, renderMarkdown } from './markdown.ts'
-import { createPace } from './pace.ts'
+import { addressKey, createPace } from './pace.ts'
 import { createSandbox } from './sandbox.ts'
 import { shapeOf } from './shape.ts'
 import { sanitiseSvg } from './svg.ts'
@@ -43,6 +43,17 @@ describe('renderMarkdown', () => {
 
   test('pushes headings below the page headings', () => {
     expect(renderMarkdown('# Big')).toBe('<h4>Big</h4>')
+  })
+})
+
+describe('addressKey', () => {
+  test('counts one IPv6 network as one visitor', () => {
+    expect(addressKey('203.0.113.9')).toBe('203.0.113.9')
+    expect(addressKey('::ffff:203.0.113.9')).toBe('203.0.113.9')
+    expect(addressKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2')
+    expect(addressKey('2001:0db8:1:2::1')).toBe('2001:db8:1:2')
+    expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0')
+    expect(addressKey('::1')).toBe('0:0:0:0')
   })
 })
 
@@ -101,6 +112,21 @@ describe('sanitiseSvg', () => {
 
     expect(clean).toContain('<rect')
     expect(clean).not.toContain('evil.example')
+  })
+
+  test('keeps colours and moves, drops other functions in styling', () => {
+    const clean = sanitiseSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"/></defs>' +
+        '<rect width="1" height="1" fill="url(#g)" transform="translate(1 2) rotate(45)" style="fill:rgb(1,2,3)"/>' +
+        '<circle r="1" style="background:src(\'https:evil.example\')"/>' +
+        '<ellipse rx="1" ry="1" style="background:cross-fade(red, blue)"/></svg>',
+    )
+
+    expect(clean).toContain('url(#g)')
+    expect(clean).toContain('translate(1 2) rotate(45)')
+    expect(clean).toContain('rgb(1,2,3)')
+    expect(clean).not.toContain('evil.example')
+    expect(clean).not.toContain('cross-fade')
   })
 
   test('refuses what is not a drawing', () => {
@@ -169,6 +195,9 @@ describe('the sandbox', () => {
     expect(Date.now() - started).toBeLessThan(3000)
     expect(await ask('hi', 'mallory')).toEqual({ value: undefined, busy: true })
 
+    const burst = await Promise.all(Array.from({ length: 12 }, () => ask(HEAVY, 'eve')))
+    expect(burst.filter((answer) => !answer.busy).length).toBe(1)
+
     expect((await ask('still *here*', 'anna')).value).toBe('<p>still <em>here</em></p>')
     expect(
       (
@@ -190,6 +219,17 @@ describe('the sandbox', () => {
     ).toContain('<rect')
     sandbox.close()
   }, 20_000)
+})
+
+describe('addressKey', () => {
+  test('counts one IPv6 network as one visitor', () => {
+    expect(addressKey('203.0.113.9')).toBe('203.0.113.9')
+    expect(addressKey('::ffff:203.0.113.9')).toBe('203.0.113.9')
+    expect(addressKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2')
+    expect(addressKey('2001:0db8:1:2::1')).toBe('2001:db8:1:2')
+    expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0')
+    expect(addressKey('::1')).toBe('0:0:0:0')
+  })
 })
 
 describe('excerptOf', () => {

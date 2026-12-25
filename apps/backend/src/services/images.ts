@@ -9,10 +9,15 @@ import type { Deps } from '../deps.ts'
 
 import { account, image } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
+import { createGate } from './pace.ts'
 
 const MAX_SIDE = 1600
 
 const AVATAR_SIDE = 128
+
+const MAX_PIXELS = 60_000_000
+
+const CONVERT_SECONDS = 8
 
 const SVG = 'image/svg+xml'
 
@@ -54,17 +59,33 @@ const drawn = async (
     : { bytes: Buffer.from(clean.value, 'utf8'), content_type: SVG, width: null, height: null }
 }
 
-const pictured = async (bytes: Buffer): Promise<Made | undefined> => {
+const RASTER = new Set(['jpeg', 'png', 'webp', 'gif', 'heif'])
+
+const oneAtATime = createGate(2, 20)
+
+const isRaster = async (bytes: Buffer): Promise<boolean> => {
   try {
-    const { data, info } = await sharp(bytes, {
-      animated: true,
-      failOn: 'error',
-      limitInputPixels: 60_000_000,
-    })
-      .rotate()
-      .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 82 })
-      .toBuffer({ resolveWithObject: true })
+    return RASTER.has((await sharp(bytes).metadata()).format)
+  } catch {
+    return false
+  }
+}
+
+const pictured = async (bytes: Buffer): Promise<Made | 'rate' | undefined> => {
+  if (!(await isRaster(bytes))) return undefined
+
+  try {
+    const made = await oneAtATime(() =>
+      sharp(bytes, { animated: true, failOn: 'error', limitInputPixels: MAX_PIXELS })
+        .rotate()
+        .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .timeout({ seconds: CONVERT_SECONDS })
+        .toBuffer({ resolveWithObject: true }),
+    )
+    if (made === undefined) return 'rate'
+
+    const { data, info } = made
 
     return { bytes: data, content_type: WEBP, width: info.width, height: info.pageHeight ?? info.height }
   } catch {
@@ -162,14 +183,19 @@ const fetchPicture = async (deps: Deps, url: string, hops: number): Promise<Buff
 export const storeAvatar = async (deps: Deps, accountId: string, url: string): Promise<void> => {
   try {
     const bytes = await fetchPicture(deps, url, 3)
-    if (bytes === undefined) return
+
+    if (bytes === undefined || !(await isRaster(bytes))) return
 
     mkdirSync(avatarDir(deps.config), { recursive: true })
-    await sharp(bytes, { failOn: 'error' })
-      .rotate()
-      .resize({ width: AVATAR_SIDE, height: AVATAR_SIDE, fit: 'cover' })
-      .webp({ quality: 80 })
-      .toFile(avatarFile(deps.config, accountId))
+    const stored = await oneAtATime(() =>
+      sharp(bytes, { failOn: 'error', limitInputPixels: MAX_PIXELS })
+        .rotate()
+        .resize({ width: AVATAR_SIDE, height: AVATAR_SIDE, fit: 'cover' })
+        .webp({ quality: 80 })
+        .timeout({ seconds: CONVERT_SECONDS })
+        .toFile(avatarFile(deps.config, accountId)),
+    )
+    if (stored === undefined) return
 
     deps.db
       .update(account)

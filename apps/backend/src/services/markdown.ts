@@ -8,7 +8,7 @@ const MAX_CELLS = 400
 
 const MAX_QUOTE_DEPTH = 6
 
-const MAX_HTML = 200_000
+const MAX_HTML = 80_000
 
 const MAX_TAGS = 3000
 

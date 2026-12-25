@@ -130,8 +130,11 @@ person can still read and sign in but cannot write, edit or upload.
   with DOMPurify when they are uploaded, and they are served with a policy that forbids scripts.
 - Markdown and drawings are processed on a separate thread with a one-second limit, so input made to be
   slow cannot hold up the server: such a comment is shown as plain text and such a drawing is refused.
-  Drawings over 300 kB, very wide tables and very deep nesting are turned away before that. Previews,
-  uploads, writes and the processing time itself are limited per person, sign-in starts per address.
+  Drawings over 300 kB, very wide tables and very deep nesting are turned away before that. Photos must
+  be JPEG, PNG, WebP, GIF or AVIF and are converted two at a time with a time limit.
+- Limits per person: 8 comments or edits a minute and 150 a day, 40 previews and 20 uploads a minute,
+  and three seconds of processing a minute. Sign-in starts are limited per visitor address, and notices
+  about held comments to 20 an hour per site.
 
 ## Settings
 

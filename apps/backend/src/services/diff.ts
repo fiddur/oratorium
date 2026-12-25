@@ -1,6 +1,6 @@
 import type { DiffPart } from '@oratorium/shared'
 
-const MAX_CELLS = 4_000_000
+const MAX_CELLS = 1_000_000
 
 const wordsOf = (text: string): string[] => text.match(/\s+|[^\s]+/g) ?? []
 

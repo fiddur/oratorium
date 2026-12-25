@@ -11,10 +11,32 @@ const purifier = newPurifier()
 
 const OUTSIDE = /url\s*\(\s*["']?\s*[^#"'\s)]|\\|@import|expression|image-set|image\s*\(|\/\//i
 
+const CALLS = new Set([
+  'rgb',
+  'rgba',
+  'hsl',
+  'hsla',
+  'url',
+  'calc',
+  'matrix',
+  'translate',
+  'translatex',
+  'translatey',
+  'scale',
+  'scalex',
+  'scaley',
+  'rotate',
+  'skewx',
+  'skewy',
+])
+
+const oddCall = (value: string): boolean =>
+  Array.from(value.matchAll(/([a-z-]*)\s*\(/gi)).some(([, name = '']) => !CALLS.has(name.toLowerCase()))
+
 purifier.addHook('afterSanitizeAttributes', (node) => {
   for (const { name, value } of Array.from(node.attributes)) {
     const link = name === 'href' || name === 'xlink:href'
-    const outside = !name.startsWith('xmlns') && OUTSIDE.test(value)
+    const outside = !name.startsWith('xmlns') && (OUTSIDE.test(value) || oddCall(value))
     if (link ? !value.trim().startsWith('#') : outside) node.removeAttribute(name)
   }
 })

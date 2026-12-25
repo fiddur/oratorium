@@ -1,8 +1,8 @@
-import type { Comment, CommentStatus, Tombstone, Version, VersionInfo } from '@oratorium/shared'
+import type { Comment, CommentStatus, DiffPart, Tombstone, Version, VersionInfo } from '@oratorium/shared'
 import type { CommentInput } from '@oratorium/shared/schemas'
 import type { SQL } from 'drizzle-orm'
 
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 
 import type { Database, Reader } from '../db/client.ts'
 import type { Deps } from '../deps.ts'
@@ -23,6 +23,8 @@ type CommentRow = typeof comment.$inferSelect
 type VersionRow = typeof commentVersion.$inferSelect
 
 const MAX_VERSIONS = 30
+
+const KEPT_DIFFS = 300
 
 interface Entry {
   comment: CommentRow
@@ -53,7 +55,7 @@ const VERSION_COUNT = sql<number>`(select count(*) from comment_version v where 
 
 const PUBLIC_COUNT = sql<number>`(select count(*) from comment_version v where v.comment_id = "comment".id and v.held = 0)`
 
-const entriesWhere = (db: Database, where: SQL): Entry[] =>
+const entriesWhere = (db: Database, where: SQL | undefined): Entry[] =>
   db
     .select({
       comment,
@@ -120,10 +122,6 @@ const toTombstone = (entry: Entry): Comment => ({
   mine: false,
 })
 
-const readable = (view: View, entry: Entry): boolean =>
-  entry.comment.removed_at === null &&
-  (entry.comment.status === 'visible' || view.moderator || entry.comment.account_id === view.viewer?.id)
-
 export const pageOf = (db: Reader, siteId: string, key: string) =>
   db
     .select()
@@ -146,23 +144,33 @@ export const threadOf = (
     moderator: canModerate(deps.db, siteId, viewer),
     owners: ownerIds(deps.db, siteId),
   }
-  const entries = entriesWhere(deps.db, eq(comment.page_id, found.id))
-  const byId = new Map(entries.map((entry) => [entry.comment.id, entry]))
-  const repliesTo = new Set(
-    entries.flatMap((entry) =>
-      entry.comment.parent_id !== null && readable(view, entry) ? [entry.comment.parent_id] : [],
+  const own = viewer === undefined ? undefined : eq(comment.account_id, viewer.id)
+  const shown = entriesWhere(
+    deps.db,
+    and(
+      eq(comment.page_id, found.id),
+      isNull(comment.removed_at),
+      view.moderator ? undefined : or(eq(comment.status, 'visible'), own),
     ),
   )
+  const have = new Set(shown.map((entry) => entry.comment.id))
+  const missing = [
+    ...new Set(
+      shown.flatMap((entry) =>
+        entry.comment.parent_id === null || have.has(entry.comment.parent_id)
+          ? []
+          : [entry.comment.parent_id],
+      ),
+    ),
+  ]
+  const stones = missing.length === 0 ? [] : entriesWhere(deps.db, inArray(comment.id, missing))
 
-  return entries.flatMap((entry) => {
-    const parent = entry.comment.parent_id === null ? undefined : byId.get(entry.comment.parent_id)
-
-    if (readable(view, entry)) {
-      return [toComment(view, entry)]
-    }
-
-    return parent === undefined && repliesTo.has(entry.comment.id) ? [toTombstone(entry)] : []
-  })
+  return [
+    ...stones.map((entry) => ({ at: entry.comment.created_at, comment: toTombstone(entry) })),
+    ...shown.map((entry) => ({ at: entry.comment.created_at, comment: toComment(view, entry) })),
+  ]
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .map((entry) => entry.comment)
 }
 
 const ensurePage = (db: Reader, at: string, siteId: string, input: CommentInput): string => {
@@ -421,6 +429,20 @@ export const removeComment = (
   return undefined
 }
 
+const diffs = new Map<string, DiffPart[]>()
+
+const diffOf = (before: VersionRow, shown: VersionRow): DiffPart[] => {
+  const key = `${before.id}:${shown.id}`
+  const known = diffs.get(key)
+  if (known !== undefined) return known
+  if (diffs.size >= KEPT_DIFFS) diffs.clear()
+
+  const made = diffWords(before.markdown, shown.markdown)
+  diffs.set(key, made)
+
+  return made
+}
+
 const historyOpen = (context: Context, viewer: Account | undefined, privileged: boolean): boolean =>
   context.comment.removed_at === null && (context.comment.status === 'visible' || privileged)
 
@@ -466,7 +488,7 @@ export const versionOf = (
         id: chosen.id,
         created_at: chosen.created_at,
         html: absoluteHtml(chosen.html, config.public_url),
-        diff: shown === undefined || before === undefined ? [] : diffWords(before.markdown, shown.markdown),
+        diff: shown === undefined || before === undefined ? [] : diffOf(before, shown),
       }
 }
 

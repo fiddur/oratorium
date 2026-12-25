@@ -1,3 +1,5 @@
+import type { FastifyError } from 'fastify'
+
 import fastifyStatic from '@fastify/static'
 import Fastify from 'fastify'
 import { existsSync, readFileSync } from 'node:fs'
@@ -5,6 +7,7 @@ import path from 'node:path'
 
 import type { Deps } from './deps.ts'
 
+import { fail } from './http.ts'
 import { demoPage } from './pages.ts'
 import { registerAdminRoutes } from './routes/admin.ts'
 import { registerAuthRoutes } from './routes/auth.ts'
@@ -20,6 +23,15 @@ const ADMIN_POLICY =
 export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = {}) => {
   const { config } = deps
   const app = Fastify({ logger, trustProxy: (_address, hop) => hop < 1, bodyLimit: 200_000 })
+
+  app.setErrorHandler<FastifyError>((error, request, reply) => {
+    const status = error.statusCode ?? 500
+    if (status >= 400 && status < 500) return fail(reply, status, 'invalid')
+
+    request.log.error(error)
+
+    return fail(reply, 500, 'server')
+  })
 
   app.addContentTypeParser(
     'application/x-www-form-urlencoded',

@@ -49,6 +49,10 @@ const RENDERS_A_MINUTE = 40
 
 const WRITES_A_MINUTE = 8
 
+const WRITES_A_DAY = 150
+
+const NOTICES_AN_HOUR = 20
+
 const UPLOADS_A_MINUTE = 20
 
 const UPLOAD_STATUS = { unsupported: 415, quota: 413, rate: 429 }
@@ -101,7 +105,8 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const input = bodyOf(commentInputSchema, request)
     if (input === undefined) return fail(reply, 400, 'invalid')
 
-    if (!mayWrite(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
+    if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
+    if (!mayWriteNow(viewer.id)) return fail(reply, 429, 'rate')
 
     const html = await htmlOf(viewer.id, input.markdown)
     if (html === undefined) return fail(reply, 429, 'rate')
@@ -109,7 +114,9 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const made = createComment(deps, row, viewer, input, html)
     if ('error' in made) return fail(reply, STATUS[made.error], made.error)
 
-    void notifyOwners(deps, row, made.page_id, made.comment)
+    if (made.comment.status === 'visible' || mayNotify(row.id, now().getTime())) {
+      void notifyOwners(deps, row, made.page_id, made.comment)
+    }
 
     return reply.code(201).send(made.comment)
   })
@@ -125,15 +132,23 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const input = bodyOf(commentEditSchema, request)
     if (input === undefined) return fail(reply, 400, 'invalid')
 
-    if (!mayWrite(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
+    if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
+    if (!mayWriteNow(viewer.id)) return fail(reply, 429, 'rate')
 
     const html = await htmlOf(viewer.id, input.markdown)
     if (html === undefined) return fail(reply, 429, 'rate')
 
-    const saved = editComment(deps, context, viewer, input.markdown, html)
+    const current = contextOf(db, request.params.id)
+    if (current === undefined) return fail(reply, 404, 'not_found')
+
+    const saved = editComment(deps, current, viewer, input.markdown, html)
     if ('error' in saved) return fail(reply, STATUS[saved.error], saved.error)
-    if (saved.status === 'pending' && context.comment.status === 'visible') {
-      void notifyOwners(deps, context.site, context.page.id, saved)
+    if (
+      saved.status === 'pending' &&
+      current.comment.status === 'visible' &&
+      mayNotify(current.site.id, now().getTime())
+    ) {
+      void notifyOwners(deps, current.site, current.page.id, saved)
     }
 
     return reply.send(saved)
@@ -208,20 +223,31 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     return reply.send({ html: absoluteHtml(html, config.public_url) })
   })
 
-  const signedInFirst = (request: FastifyRequest, reply: FastifyReply, done: () => void): void => {
-    if (viewerOf(request, deps) === undefined) void fail(reply, 401, 'sign_in')
+  const mayNotify = createPace(NOTICES_AN_HOUR, 3_600_000)
+  const mayWriteToday = createPace(WRITES_A_DAY, 86_400_000)
+
+  const mayWriteNow = (accountId: string): boolean => {
+    const at = now().getTime()
+
+    return mayWrite(accountId, at) && mayWriteToday(accountId, at)
+  }
+
+  const uploaderFirst = (request: FastifyRequest, reply: FastifyReply, done: () => void): void => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) void fail(reply, 401, 'sign_in')
+    else if (viewer.blocked_at !== null) void fail(reply, 403, 'blocked')
+    else if (!mayUpload(viewer.id, now().getTime())) void fail(reply, 429, 'rate')
     else done()
   }
 
   app.post(
     '/api/images',
-    { bodyLimit: MAX_UPLOAD_BYTES, onRequest: signedInFirst },
+    { bodyLimit: MAX_UPLOAD_BYTES, onRequest: uploaderFirst },
     async (request, reply) => {
       const viewer = viewerOf(request, deps)
       if (viewer === undefined) return fail(reply, 401, 'sign_in')
       if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
       if (!Buffer.isBuffer(request.body) || request.body.length === 0) return fail(reply, 400, 'invalid')
-      if (!mayUpload(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
 
       const stored = await storeImage(deps, viewer.id, request.body, request.headers['content-type'] ?? '')
       if ('error' in stored) return fail(reply, UPLOAD_STATUS[stored.error], stored.error)

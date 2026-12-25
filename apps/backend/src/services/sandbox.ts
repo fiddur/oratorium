@@ -15,6 +15,7 @@ export type Sandbox = (job: Job) => Promise<Sandboxed>
 
 interface Waiting {
   job: Job
+  since: number
   done: (answer: Sandboxed) => void
 }
 
@@ -35,11 +36,14 @@ const WINDOW_MS = 60_000
 
 const MAX_WAITING = 100
 
+const MAX_WAIT_MS = 10_000
+
 const FORGET_ABOVE = 20_000
 
 export const createSandbox = ({ timeout_ms = 1000, budget_ms = 3000, memory_mb = 256 }: Options = {}) => {
   const queue: Waiting[] = []
   const spent = new Map<string, Spent[]>()
+  const reserved = new Map<string, number>()
   let worker: Worker | undefined = undefined
   let ready = false
   let current: Waiting | undefined = undefined
@@ -49,7 +53,20 @@ export const createSandbox = ({ timeout_ms = 1000, budget_ms = 3000, memory_mb =
   const recent = (key: string): Spent[] =>
     (spent.get(key) ?? []).filter((entry) => entry.at > performance.now() - WINDOW_MS)
 
-  const left = (key: string): boolean => recent(key).reduce((sum, entry) => sum + entry.cost, 0) < budget_ms
+  const left = (key: string): boolean =>
+    recent(key).reduce((sum, entry) => sum + entry.cost, 0) + (reserved.get(key) ?? 0) * timeout_ms <
+    budget_ms
+
+  const release = (key: string): void => {
+    const held = (reserved.get(key) ?? 1) - 1
+    if (held > 0) reserved.set(key, held)
+    else reserved.delete(key)
+  }
+
+  const turnAway = (waiting: Waiting): void => {
+    release(waiting.job.account_id)
+    waiting.done({ value: undefined, busy: true })
+  }
 
   const charge = (key: string, cost: number): void => {
     if (spent.size > FORGET_ABOVE) spent.clear()
@@ -68,6 +85,7 @@ export const createSandbox = ({ timeout_ms = 1000, budget_ms = 3000, memory_mb =
     const waiting = current
     current = undefined
     if (waiting !== undefined) {
+      release(waiting.job.account_id)
       charge(waiting.job.account_id, performance.now() - started)
       waiting.done({ value, busy: false })
     }
@@ -77,7 +95,7 @@ export const createSandbox = ({ timeout_ms = 1000, budget_ms = 3000, memory_mb =
   const failed = (): void => {
     const stillStarting = !ready
     retire()
-    if (stillStarting) for (const waiting of queue.splice(0)) waiting.done({ value: undefined, busy: true })
+    if (stillStarting) queue.splice(0).forEach(turnAway)
     finish(undefined)
   }
 
@@ -99,6 +117,9 @@ export const createSandbox = ({ timeout_ms = 1000, budget_ms = 3000, memory_mb =
   }
 
   const pump = (): void => {
+    while (queue[0] !== undefined && queue[0].since < performance.now() - MAX_WAIT_MS) {
+      queue.splice(0, 1).forEach(turnAway)
+    }
     if (current !== undefined || queue.length === 0) return
 
     worker ??= hire()
@@ -108,8 +129,15 @@ export const createSandbox = ({ timeout_ms = 1000, budget_ms = 3000, memory_mb =
     if (current === undefined) return
 
     started = performance.now()
+    const owner = current.job.account_id
     timer = setTimeout(() => {
       retire()
+      const [theirs, others] = [
+        queue.filter((waiting) => waiting.job.account_id === owner),
+        queue.filter((waiting) => waiting.job.account_id !== owner),
+      ]
+      queue.splice(0, queue.length, ...others)
+      theirs.forEach(turnAway)
       finish(undefined)
     }, timeout_ms)
     worker.postMessage({ kind: current.job.kind, text: current.job.text })
@@ -119,7 +147,8 @@ export const createSandbox = ({ timeout_ms = 1000, budget_ms = 3000, memory_mb =
     new Promise((done) => {
       if (!left(job.account_id) || queue.length >= MAX_WAITING) return done({ value: undefined, busy: true })
 
-      queue.push({ job, done })
+      reserved.set(job.account_id, (reserved.get(job.account_id) ?? 0) + 1)
+      queue.push({ job, done, since: performance.now() })
       pump()
     })
 

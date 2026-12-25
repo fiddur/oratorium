@@ -11,7 +11,7 @@ import { absoluteHtml, excerptOf } from './markdown.ts'
 
 type Needs = Pick<Deps, 'db' | 'config'>
 
-const LIMIT = 200
+const LIMIT = 50
 
 export const moderatedSites = ({ db }: Pick<Deps, 'db'>, viewer: Account): { id: string; name: string }[] => {
   if (viewer.blocked_at !== null) return []

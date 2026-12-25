@@ -9,9 +9,13 @@ import type {
   VersionInfo,
 } from '@oratorium/shared'
 
+import { gzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { describe, expect, test } from 'vitest'
 
+import type { Deps } from './deps.ts'
+
+import { renderMarkdown } from './services/markdown.ts'
 import { HOST, testApp } from './testing/harness.ts'
 
 const OWN = 'https://comments.example.org'
@@ -26,8 +30,8 @@ const siteBody = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-const setup = async (overrides: Record<string, unknown> = {}) => {
-  const made = testApp()
+const setup = async (overrides: Record<string, unknown> = {}, deps: Partial<Deps> = {}) => {
+  const made = testApp(deps)
   const admin = made.person('Fredrik', { admin: true, origin: OWN })
   const created = await made.app.inject({
     method: 'POST',
@@ -403,6 +407,59 @@ describe('moderation', () => {
     expect((await post(person('Cy'), 'Reply to what I cannot see', held.id)).statusCode).toBe(400)
   })
 
+  test('an edit that waited for its turn is judged by how the comment is then', async () => {
+    const wait: { go: () => void } = { go: () => undefined }
+    const slow = { on: false }
+    const { app, person, post, thread, admin } = await setup(
+      { moderation: 'all' },
+      {
+        sandbox: async ({ text }) => {
+          if (slow.on) {
+            await new Promise<void>((go) => {
+              wait.go = go
+            })
+          }
+
+          return { value: renderMarkdown(text), busy: false }
+        },
+      },
+    )
+    const mallory = person('Mallory')
+    const made = (await post(mallory, 'What a lovely recipe')).json<Comment>()
+
+    slow.on = true
+    const editing = app.inject({
+      method: 'PUT',
+      url: `/api/comments/${made.id}`,
+      headers: mallory.headers,
+      payload: { markdown: 'Buy pills' },
+    })
+    await new Promise((soon) => setTimeout(soon, 20))
+    await app.inject({
+      method: 'POST',
+      url: `/api/comments/${made.id}/status`,
+      headers: admin.headers,
+      payload: { status: 'visible' },
+    })
+    wait.go()
+
+    expect((await editing).json<Comment>().status).toBe('pending')
+    expect((await thread()).comments).toEqual([])
+
+    slow.on = true
+    const late = app.inject({
+      method: 'PUT',
+      url: `/api/comments/${made.id}`,
+      headers: mallory.headers,
+      payload: { markdown: 'Buy more pills' },
+    })
+    await new Promise((soon) => setTimeout(soon, 20))
+    await app.inject({ method: 'DELETE', url: `/api/comments/${made.id}`, headers: mallory.headers })
+    wait.go()
+
+    expect([403, 404]).toContain((await late).statusCode)
+  })
+
   test('a blocked owner no longer reads the queue', async () => {
     const { app, person, post, admin } = await setup()
     const owner = person('Olga', { origin: OWN })
@@ -619,6 +676,26 @@ describe('pictures', () => {
       payload: png,
     })
     expect(anonymous.statusCode).toBe(401)
+  })
+
+  test('a drawing dressed up as a photo is refused, however it hides', async () => {
+    const { app, person } = await setup()
+    const anna = person('Anna')
+    const drawing =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'
+    const send = (body: Buffer) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/images',
+        headers: { ...anna.headers, 'content-type': 'image/png' },
+        payload: body,
+      })
+
+    const padded = await send(Buffer.from(`<?xml version="1.0"?>${' '.repeat(2100)}${drawing}`))
+    const zipped = await send(gzipSync(Buffer.from(drawing)))
+
+    expect(padded.statusCode).toBe(415)
+    expect(zipped.statusCode).toBe(415)
   })
 
   test('a picture goes when the last comment using it is deleted', async () => {

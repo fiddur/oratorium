@@ -15,7 +15,7 @@ import { devPage, donePage, failedPage, loginPage } from '../pages.ts'
 import { accountOf, adminExists, issueSession, makeAdmin, signInWith, toMe } from '../services/accounts.ts'
 import { authorizeUrl, fetchProfile } from '../services/idp.ts'
 import { storeAvatar } from '../services/images.ts'
-import { createPace } from '../services/pace.ts'
+import { addressKey, createPace } from '../services/pace.ts'
 import { publicProviders, redirectUri, usableProvider } from '../services/providers.ts'
 import { siteOf } from '../services/sites.ts'
 import { digestOf, mintToken } from '../tokens.ts'
@@ -121,7 +121,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (origin !== config.origin && row?.origins.includes(origin) !== true) return fail(reply, 403, 'origin')
 
     const at = now()
-    if (!mayStart(request.ip, at.getTime())) return fail(reply, 429, 'rate')
+    if (!mayStart(addressKey(request.ip), at.getTime())) return fail(reply, 429, 'rate')
 
     makeRoom(at)
     const { token: ticket, token_hash: ticket_hash } = mintToken()

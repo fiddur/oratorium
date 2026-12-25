@@ -14,6 +14,7 @@ import { z } from 'zod'
 import type { Deps } from '../deps.ts'
 import type { Account } from '../services/accounts.ts'
 import type { WriteError } from '../services/comments.ts'
+import type { Awaited } from '../services/fediverse.ts'
 
 import { bearerOf, bodyOf, fail, originOk, textOf, viewerOf } from '../http.ts'
 import { accountOf, endSession, rename, toMe } from '../services/accounts.ts'
@@ -71,7 +72,7 @@ const IMMUTABLE = 'public, max-age=31536000, immutable'
 
 const SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
-export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => {
+export const registerThreadRoutes = (app: FastifyInstance, deps: Deps, awaited: Awaited): void => {
   const { db, config, now } = deps
   const mayRender = createPace(RENDERS_A_MINUTE)
   const mayWrite = createPace(WRITES_A_MINUTE)
@@ -345,7 +346,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const viewer = viewerOf(request, deps)
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
 
-    await dropLink(deps, viewer.id)
+    await dropLink(deps, viewer.id, awaited)
     const saved = accountOf(db, viewer.id)
 
     return saved === undefined ? fail(reply, 404, 'not_found') : reply.send(toMe(deps, saved))

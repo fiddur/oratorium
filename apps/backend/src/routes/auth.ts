@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'node:crypto'
 
 import type { Deps } from '../deps.ts'
 import type { Account, Profile } from '../services/accounts.ts'
+import type { Awaited } from '../services/fediverse.ts'
 import type { ProviderRow } from '../services/providers.ts'
 
 import { countOf } from '../db/count.ts'
@@ -67,6 +68,7 @@ type LoginRow = typeof login.$inferSelect
 
 interface Link {
   label: string
+  host: string
   token: string
   save: (accountId: string) => void
   drop: () => void
@@ -76,27 +78,34 @@ interface Linked extends Link {
   subject: string
 }
 
-interface Holding {
+export interface Holding {
   linked: Linked
   nonce_hash: string
   at: number
   agreed: boolean
 }
 
-const NO_LINK: Link = { label: '', token: '', save: () => undefined, drop: () => undefined }
+export type Connecting = Map<string, Holding>
+
+export const awaitedIn =
+  (connecting: Connecting): Awaited =>
+  (host, token) =>
+    [...connecting.values()].some(({ linked }) => linked.host === host && linked.token === token)
+
+const NO_LINK: Link = { label: '', host: '', token: '', save: () => undefined, drop: () => undefined }
 
 const REFUSALS = { sign_in: 401, expired: 410, taken: 409 } as const
 
 const challengeOf = (verifier: string): string => createHash('sha256').update(verifier).digest('base64url')
 
-export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
+export const registerAuthRoutes = (app: FastifyInstance, deps: Deps, connecting: Connecting): void => {
   const { db, config, now } = deps
   const mayStart = createPace(STARTS_A_MINUTE)
   const mayTry = createPace(TRIES_A_SIGN_IN, LIFETIME_MS)
   const mayAddServer = createPace(NEW_SERVERS_AN_HOUR, HOUR_MS)
   const mayAddAnyServer = createPace(ALL_NEW_SERVERS_AN_HOUR, HOUR_MS)
   const mayLookUp = createPace(LOOKUPS_AN_HOUR, HOUR_MS)
-  const connecting = new Map<string, Holding>()
+  const awaited = awaitedIn(connecting)
 
   const show = (reply: FastifyReply, status: number, body: string): FastifyReply =>
     reply
@@ -400,13 +409,10 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       },
       {
         label: `@${handle}`,
+        host: registered.host,
         token,
-        save: (accountId) => saveLink(deps, accountId, registered, actor, token, handle),
-        drop: () => {
-          if (![...connecting.values()].some((held) => held.linked.token === token)) {
-            void handBack(deps, registered.host, token)
-          }
-        },
+        save: (accountId) => saveLink(deps, accountId, registered, actor, token, handle, awaited),
+        drop: () => void handBack(deps, registered.host, token, awaited),
       },
     )
   }

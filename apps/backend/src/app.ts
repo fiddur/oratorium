@@ -6,11 +6,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Deps } from './deps.ts'
+import type { Connecting } from './routes/auth.ts'
 
 import { fail } from './http.ts'
 import { demoPage } from './pages.ts'
 import { registerAdminRoutes } from './routes/admin.ts'
-import { registerAuthRoutes } from './routes/auth.ts'
+import { awaitedIn, registerAuthRoutes } from './routes/auth.ts'
 import { registerModerationRoutes } from './routes/moderation.ts'
 import { registerThreadRoutes } from './routes/thread.ts'
 import { listSites } from './services/sites.ts'
@@ -81,8 +82,9 @@ export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = 
 
   app.get('/api/health', () => ({ ok: true, build: process.env.BUILD_SHA ?? 'dev' }))
 
-  registerAuthRoutes(app, deps)
-  registerThreadRoutes(app, deps)
+  const connecting: Connecting = new Map()
+  registerAuthRoutes(app, deps, connecting)
+  registerThreadRoutes(app, deps, awaitedIn(connecting))
   registerModerationRoutes(app, deps)
   registerAdminRoutes(app, deps)
 

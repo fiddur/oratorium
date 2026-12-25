@@ -47,6 +47,8 @@ export const fakeMastodon = () => {
     username: '',
     origin_type: ACTIVITY,
     origin_down: false,
+    refuses_documents: false,
+    refuses_actors: false,
     post_uri: '',
   }
 
@@ -59,6 +61,7 @@ export const fakeMastodon = () => {
       attributedTo: actor,
       inReplyTo: 'https://social.example/statuses/s1',
       content,
+      url: `${ELSEWHERE}/@${who}/${id}`,
     })
     origin.set(actor, { id: actor, type: 'Person', preferredUsername: who, name: titled(who) })
 
@@ -208,13 +211,53 @@ export const fakeMastodon = () => {
     return gone.has(id) ? answer(404, { error: 'gone' }) : answer(200, { id })
   }
 
+  const theirApi = (pathname: string): Response => {
+    const [, id = '', context] = /^\/api\/v1\/statuses\/([^/]+)(\/context)?$/.exec(pathname) ?? []
+    const note = origin.get(`${ELSEWHERE}/statuses/${id}`)
+    if (note === undefined) return answer(404, { error: 'Record not found' })
+
+    const who = String(note.attributedTo).split('/').at(-1) ?? ''
+    const above = { id: 'above', uri: note.inReplyTo }
+
+    return answer(
+      200,
+      context === undefined
+        ? {
+            id,
+            uri: note.id,
+            url: note.url,
+            content: note.content,
+            created_at: '2026-12-22T12:30:00.000Z',
+            visibility: 'public',
+            in_reply_to_id: 'above',
+            account: {
+              id: `e-${who}`,
+              username: who,
+              acct: who,
+              display_name: titled(who),
+              url: `${ELSEWHERE}/@${who}`,
+            },
+          }
+        : { ancestors: [{ id: 'older', uri: `${ELSEWHERE}/statuses/older` }, above], descendants: [] },
+    )
+  }
+
+  const refused = (url: URL): boolean =>
+    state.refuses_documents || (state.refuses_actors && url.pathname.startsWith('/users/'))
+
+  const theirs = (url: URL): Response => {
+    const found = origin.get(url.href)
+    if (state.origin_down) return answer(503, { error: 'down' })
+    if (url.pathname.startsWith('/api/')) return theirApi(url.pathname)
+    if (refused(url)) return answer(401, { error: 'Request not signed' })
+
+    return found === undefined ? answer(404, { error: 'unknown' }) : answer(200, found, state.origin_type)
+  }
+
   const route = (url: URL, init: RequestInit | undefined): Response => {
     const wanted = headerOf(init, 'accept') ?? ''
     if (url.origin === ELSEWHERE || (wanted.includes('activity+json') && origin.has(url.href))) {
-      const found = origin.get(url.href)
-      if (state.origin_down) return answer(503, { error: 'down' })
-
-      return found === undefined ? answer(404, { error: 'unknown' }) : answer(200, found, state.origin_type)
+      return theirs(url)
     }
 
     const known = fixed[url.pathname]

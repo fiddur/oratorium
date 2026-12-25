@@ -11,7 +11,8 @@ Facebook, your own single sign-on) and write in markdown with a live preview and
 - Per site: publish right away, hold a person's first comment, or hold everything. Where everything is
   held, an edit to an approved comment waits for approval again.
 - Site owners approve and hide comments on the page itself. The admin can block a person.
-- The script on the page is about 17 kB compressed and brings no trackers and no cookies.
+- The script on the page is about 17 kB compressed (brotli; 19 kB with gzip) and brings no trackers and no
+  cookies.
 
 ## Run it
 
@@ -177,8 +178,10 @@ on a page is also a way to tell one's followers about that page.
   yet, because its server is away or the reply it answers has not arrived, is tried again after ten
   minutes, an hour and then daily. Whether such a reply was deleted is also asked of its own server.
 - Replies to the posts of a blocked person are not read.
-- At most 200 replies are kept under one post and 500 a day are taken from one server. When a post is
-  deleted on the fediverse the comment stays, but its replies there are no longer followed.
+- At most 200 replies are kept under one post and 500 a day are taken from one server. A server may
+  list fewer than 200: Mastodon lists at most 60 replies, 20 levels deep, to a reader without a
+  token, so later replies to a busy post do not show. When a post is deleted on the fediverse the
+  comment stays, but its replies there are no longer followed.
 
 The widget runs inside the pages of the sites you add, and a signed-in person's session is kept in
 that page. A site's own scripts can therefore comment as the people signed in there, and with a

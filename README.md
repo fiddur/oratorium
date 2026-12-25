@@ -124,6 +124,9 @@ person can still read and sign in but cannot write, edit or upload.
 - Pictures can only be ones uploaded here. Photos are re-encoded to WebP, which also drops location
   data. SVG drawings are allowed: scripts, event handlers, links and outside references are removed
   with DOMPurify when they are uploaded, and they are served with a policy that forbids scripts.
+- Input that would be costly to process is refused or shown as plain text: drawings over 300 kB or
+  nested very deep, very wide tables, and markup nested dozens of levels. Previews, uploads and writes
+  are paced per person.
 
 ## Settings
 

@@ -30,6 +30,7 @@ import {
 import { avatarFile, imageFile, MAX_UPLOAD_BYTES, storeImage } from '../services/images.ts'
 import { absoluteHtml, renderMarkdown } from '../services/markdown.ts'
 import { notifyOwners } from '../services/notify.ts'
+import { createPace } from '../services/pace.ts'
 import { publicProviders } from '../services/providers.ts'
 import { siteOf } from '../services/sites.ts'
 
@@ -45,12 +46,18 @@ const STATUS: Record<WriteError, number> = {
 
 const statusSchema = z.object({ status: z.enum(commentStatuses).exclude(['pending']) })
 
+const RENDERS_A_MINUTE = 40
+
+const UPLOADS_A_MINUTE = 20
+
 const IMMUTABLE = 'public, max-age=31536000, immutable'
 
 const SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => {
-  const { db, config } = deps
+  const { db, config, now } = deps
+  const mayRender = createPace(RENDERS_A_MINUTE)
+  const mayUpload = createPace(UPLOADS_A_MINUTE)
 
   app.get<{ Params: { site: string }; Querystring: { page?: string } }>(
     '/api/sites/:site/thread',
@@ -170,6 +177,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const viewer = viewerOf(request, deps)
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
     if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
+    if (!mayRender(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
 
     const input = bodyOf(renderInputSchema, request)
     if (input === undefined) return fail(reply, 400, 'invalid')
@@ -182,6 +190,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
     if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
     if (!Buffer.isBuffer(request.body) || request.body.length === 0) return fail(reply, 400, 'invalid')
+    if (!mayUpload(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
 
     const stored = await storeImage(deps, viewer.id, request.body, request.headers['content-type'] ?? '')
     if ('error' in stored) return fail(reply, stored.error === 'quota' ? 413 : 415, stored.error)

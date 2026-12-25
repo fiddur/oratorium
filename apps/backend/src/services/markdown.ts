@@ -2,6 +2,17 @@ import { Marked } from 'marked'
 
 import { escape } from '../html.ts'
 import { newPurifier } from './purify.ts'
+import { shapeOf } from './shape.ts'
+
+const MAX_CELLS = 400
+
+const MAX_QUOTE_DEPTH = 6
+
+const MAX_HTML = 200_000
+
+const MAX_TAGS = 6000
+
+const MAX_DEPTH = 40
 
 const IMAGE_SRC = /^\/api\/images\/[a-z0-9]+$/
 
@@ -49,9 +60,22 @@ purifier.addHook('afterSanitizeAttributes', (node) => {
   }
 })
 
+const heavyTable = (src: string): boolean => {
+  const stop = src.search(/\n[ \t]*\n/)
+  const block = stop === -1 ? src : src.slice(0, stop)
+  const header = block.split('\n', 1)[0] ?? ''
+
+  return header.split('|').length * block.split('\n').length > MAX_CELLS
+}
+
+const DEEP_QUOTE = new RegExp(`^((?:[ \\t]{0,3}>[ \\t]?){${MAX_QUOTE_DEPTH}})(?:[ \\t]{0,3}>[ \\t]?)+`, 'gm')
+
 const marked = new Marked({
   gfm: true,
   breaks: true,
+  tokenizer: {
+    table: (src) => (heavyTable(src) ? undefined : false),
+  },
   renderer: {
     html: ({ text }) => escape(text),
     heading({ tokens, depth }) {
@@ -62,14 +86,35 @@ const marked = new Marked({
   },
 })
 
-export const renderMarkdown = (markdown: string): string =>
-  purifier
-    .sanitize(marked.parse(markdown, { async: false }), {
+const asText = (markdown: string): string => `<p>${escape(markdown).replaceAll('\n', '<br>')}</p>`
+
+const draft = (markdown: string): string | undefined => {
+  try {
+    return marked.parse(markdown.replaceAll(DEEP_QUOTE, '$1'), { async: false })
+  } catch {
+    return undefined
+  }
+}
+
+const light = (html: string): boolean => {
+  if (html.length > MAX_HTML) return false
+
+  const shape = shapeOf(html)
+
+  return shape.tags <= MAX_TAGS && shape.depth <= MAX_DEPTH
+}
+
+export const renderMarkdown = (markdown: string): string => {
+  const drafted = draft(markdown)
+
+  return purifier
+    .sanitize(drafted !== undefined && light(drafted) ? drafted : asText(markdown), {
       ALLOWED_TAGS: TAGS,
       ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'start', 'align'],
       ALLOW_DATA_ATTR: false,
     })
     .trim()
+}
 
 export const absoluteHtml = (html: string, publicUrl: string): string =>
   html.replaceAll('src="/api/images/', `src="${publicUrl}/api/images/`)

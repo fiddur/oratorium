@@ -21,6 +21,12 @@ interface Ticket {
   state: string
 }
 
+const stoneText = (t: Strings, stone: Comment['tombstone']): string => {
+  if (stone === 'removed') return t.removed_stone
+
+  return stone === 'held' ? t.held_stone : t.hidden_stone
+}
+
 const passOf = (data: unknown): string | undefined =>
   typeof data === 'object' && data !== null && 'oratorium' in data && typeof data.oratorium === 'string'
     ? data.oratorium
@@ -116,8 +122,7 @@ const Item = ({ comment, replies, root }: { comment: Comment; replies: Comment[]
         <span class="gap" aria-hidden="true" />
         <div class="main">
           <p class="stone">
-            {comment.tombstone === 'removed' ? t.removed_stone : t.hidden_stone} ·{' '}
-            {relativeTime(comment.created_at, lang)}
+            {stoneText(t, comment.tombstone)} · {relativeTime(comment.created_at, lang)}
           </p>
           <Replies replies={replies} root={comment} />
         </div>

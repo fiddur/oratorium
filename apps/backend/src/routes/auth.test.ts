@@ -112,7 +112,7 @@ describe('signing in', () => {
 
     const pass = passOf(back.body)
     expect(pass.origin).toBe(HOST)
-    expect(pass.back).toBe(`${HOST}/post-1?x=1`)
+    expect(pass.back).toBe(`${HOST}/post-1`)
 
     const elsewhere = await app.inject({
       method: 'POST',

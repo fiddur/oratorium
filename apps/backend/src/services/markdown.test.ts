@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import { diffWords } from './diff.ts'
 import { absoluteHtml, excerptOf, renderMarkdown } from './markdown.ts'
+import { createPace } from './pace.ts'
 import { sanitiseSvg } from './svg.ts'
 
 describe('renderMarkdown', () => {
@@ -78,9 +79,87 @@ describe('sanitiseSvg', () => {
     expect(clean).toContain('stroke:#333')
   })
 
+  test('refuses drawings that are huge or nested without end, quickly', () => {
+    const started = Date.now()
+    const deep = `<svg xmlns="http://www.w3.org/2000/svg">${'<g>'.repeat(30_000)}<rect/>${'</g>'.repeat(30_000)}</svg>`
+    const unclosed = `<svg xmlns="http://www.w3.org/2000/svg">${'<g '.repeat(60_000)}`
+    const wide = `<svg xmlns="http://www.w3.org/2000/svg">${'<rect width="1" height="1"/>'.repeat(20_000)}</svg>`
+
+    expect(sanitiseSvg(deep)).toBeUndefined()
+    expect(sanitiseSvg(unclosed)).toBeUndefined()
+    expect(sanitiseSvg(wide)).toBeUndefined()
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  test('drops image-set and other outside addresses in styling', () => {
+    const clean = sanitiseSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" ' +
+        'style="background-image:image-set(\'https://evil.example/a.png\' 1x)"/></svg>',
+    )
+
+    expect(clean).toContain('<rect')
+    expect(clean).not.toContain('evil.example')
+  })
+
   test('refuses what is not a drawing', () => {
     expect(sanitiseSvg('<p>hello</p>')).toBeUndefined()
     expect(sanitiseSvg('<svg><script>alert(1)</script></svg>')).toBeUndefined()
+  })
+})
+
+describe('markdown that tries to be expensive', () => {
+  const quick = (markdown: string): string => {
+    const started = Date.now()
+    const html = renderMarkdown(markdown)
+    expect(Date.now() - started).toBeLessThan(2000)
+
+    return html
+  }
+
+  test('a wide table is shown as text instead of a million cells', () => {
+    const html = quick(`${'|'.repeat(300)}\n${'-|'.repeat(300)}\n${'|\n'.repeat(200)}`)
+
+    expect(html).not.toContain('<td')
+    expect(html.length).toBeLessThan(20_000)
+  })
+
+  test('the largest allowed input cannot blow up through a table', () => {
+    const html = quick(`${'|'.repeat(2000)}\n${'-|'.repeat(2000)}\n${'|\n'.repeat(6000)}`)
+
+    expect(html).not.toContain('<td')
+  })
+
+  test('an ordinary table still works', () => {
+    const html = quick('| Flour | Water |\n| --- | --- |\n| 500 g | 350 g |\n| 1 kg | 700 g |')
+
+    expect(html).toContain('<td>500 g</td>')
+  })
+
+  test('quotes stop nesting after a few levels', () => {
+    const html = quick(`${'> '.repeat(9000)}deep`)
+
+    expect(html.split('<blockquote>').length - 1).toBeLessThanOrEqual(6)
+    expect(html).toContain('deep')
+  })
+
+  test('markup that nests too deep or runs too long falls back to plain text', () => {
+    const nested = Array.from({ length: 120 }, (_, level) => `${'  '.repeat(level)}- item`).join('\n')
+    const many = '*a* '.repeat(4900)
+
+    expect(quick(nested)).not.toContain('<li>')
+    expect(quick(many)).not.toContain('<em>')
+    expect(quick(many)).toContain('*a*')
+  })
+})
+
+describe('createPace', () => {
+  test('lets a few through a minute, per person', () => {
+    const may = createPace(3)
+
+    expect([0, 1, 2, 3].map((second) => may('anna', second * 1000))).toEqual([true, true, true, false])
+    expect(may('bo', 3000)).toBe(true)
+    expect(may('anna', 59_000)).toBe(false)
+    expect(may('anna', 61_500)).toBe(true)
   })
 })
 

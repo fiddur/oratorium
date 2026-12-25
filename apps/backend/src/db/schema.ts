@@ -150,6 +150,7 @@ export const commentVersion = sqliteTable(
       .references(() => comment.id, { onDelete: 'cascade' }),
     markdown: text('markdown').notNull(),
     html: text('html').notNull(),
+    held: integer('held', { mode: 'boolean' }).notNull().default(false),
     created_at: text('created_at').notNull(),
   },
   (table) => [index('comment_version_comment_idx').on(table.comment_id, table.created_at)],

@@ -2,13 +2,14 @@ import type { Session } from '@oratorium/shared'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 
 import { loginClaimSchema, loginStartSchema } from '@oratorium/shared/schemas'
-import { eq, lt } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 import { createHash, randomBytes } from 'node:crypto'
 
 import type { Deps } from '../deps.ts'
 import type { Profile } from '../services/accounts.ts'
 
-import { login } from '../db/schema.ts'
+import { countOf } from '../db/count.ts'
+import { login, page } from '../db/schema.ts'
 import { bodyOf, fail, sameText, setupTokenOk, textOf } from '../http.ts'
 import { devPage, donePage, failedPage, loginPage } from '../pages.ts'
 import { accountOf, adminExists, issueSession, makeAdmin, signInWith, toMe } from '../services/accounts.ts'
@@ -19,6 +20,8 @@ import { siteOf } from '../services/sites.ts'
 import { digestOf, mintToken } from '../tokens.ts'
 
 const LIFETIME_MS = 15 * 60_000
+
+const MAX_OPEN = 5000
 
 const DONE_SCRIPT = `(function () {
   var data = document.getElementById('handover').dataset
@@ -38,7 +41,7 @@ const challengeOf = (verifier: string): string => createHash('sha256').update(ve
 export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
   const { db, config, now } = deps
 
-  const page = (reply: FastifyReply, status: number, body: string): FastifyReply =>
+  const show = (reply: FastifyReply, status: number, body: string): FastifyReply =>
     reply
       .code(status)
       .type('text/html; charset=utf-8')
@@ -48,6 +51,26 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'",
       )
       .send(body)
+
+  const returnFor = (
+    origin: string,
+    siteId: string | undefined,
+    wanted: string | undefined,
+  ): string | null => {
+    const back = wanted === undefined ? undefined : new URL(wanted)
+    if (back === undefined || back.origin !== origin) return null
+
+    const whole = back.origin + back.pathname + back.search
+    const known =
+      siteId !== undefined &&
+      db
+        .select({ id: page.id })
+        .from(page)
+        .where(and(eq(page.site_id, siteId), eq(page.url, whole)))
+        .get() !== undefined
+
+    return known ? whole : back.origin + back.pathname
+  }
 
   const pending = (state: string | undefined): LoginRow | undefined => {
     if (state === undefined) return undefined
@@ -66,7 +89,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     const { token: code, token_hash: code_hash } = mintToken()
     db.update(login).set({ account_id: account.id, code_hash }).where(eq(login.state, row.state)).run()
 
-    return page(
+    return show(
       reply,
       200,
       donePage({ state: row.state, code, origin: row.origin, return_url: row.return_url }),
@@ -89,7 +112,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (origin !== config.origin && row?.origins.includes(origin) !== true) return fail(reply, 403, 'origin')
 
     const at = now()
-    const back = input.return_url === undefined ? undefined : new URL(input.return_url)
+    if (countOf(db, login, undefined) >= MAX_OPEN) return fail(reply, 429, 'rate')
     const { token: ticket, token_hash: ticket_hash } = mintToken()
     const state = mintToken().token
 
@@ -105,7 +128,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
         origin,
         site_id: row?.id ?? null,
         setup: setupTokenOk(deps, input.setup_token),
-        return_url: back?.origin === origin ? back.origin + back.pathname + back.search : null,
+        return_url: returnFor(origin, row?.id, input.return_url),
         created_at: at.toISOString(),
       })
       .run()
@@ -115,9 +138,9 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
 
   app.get<{ Querystring: { state?: string } }>('/auth/login', (request, reply) => {
     const row = pending(textOf(request.query.state))
-    if (row === undefined) return page(reply, 400, failedPage('This sign-in link has run out.'))
+    if (row === undefined) return show(reply, 400, failedPage('This sign-in link has run out.'))
 
-    return page(
+    return show(
       reply,
       200,
       loginPage({
@@ -133,11 +156,11 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     '/auth/start/:provider',
     async (request, reply) => {
       const row = pending(textOf(request.query.state))
-      if (row === undefined) return page(reply, 400, failedPage('This sign-in link has run out.'))
+      if (row === undefined) return show(reply, 400, failedPage('This sign-in link has run out.'))
 
       const chosen = usableProvider(deps, request.params.provider)
       if (chosen === undefined) {
-        return page(reply, 404, failedPage('That sign-in provider is not offered here.'))
+        return show(reply, 404, failedPage('That sign-in provider is not offered here.'))
       }
 
       db.update(login).set({ provider_id: chosen.id }).where(eq(login.state, row.state)).run()
@@ -151,7 +174,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       })
 
       return target === undefined
-        ? page(reply, 502, failedPage(`${chosen.label} did not answer. Try again in a moment.`))
+        ? show(reply, 502, failedPage(`${chosen.label} did not answer. Try again in a moment.`))
         : reply.redirect(target)
     },
   )
@@ -169,9 +192,9 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
         row.provider_id !== chosen.id ||
         chosen.kind === 'dev'
       ) {
-        return page(reply, 400, failedPage('This sign-in link has run out.'))
+        return show(reply, 400, failedPage('This sign-in link has run out.'))
       }
-      if (code === undefined) return page(reply, 400, failedPage(`${chosen.label} did not sign you in.`))
+      if (code === undefined) return show(reply, 400, failedPage(`${chosen.label} did not sign you in.`))
 
       const profile = await fetchProfile(deps, chosen, {
         code,
@@ -180,7 +203,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       })
 
       return profile === undefined
-        ? page(reply, 502, failedPage(`${chosen.label} did not confirm who you are.`))
+        ? show(reply, 502, failedPage(`${chosen.label} did not confirm who you are.`))
         : finish(reply, row, profile)
     },
   )
@@ -189,8 +212,8 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     const row = pending(textOf(request.query.state))
 
     return row === undefined || !config.dev_login
-      ? page(reply, 400, failedPage('This sign-in link has run out.'))
-      : page(reply, 200, devPage(row.state))
+      ? show(reply, 400, failedPage('This sign-in link has run out.'))
+      : show(reply, 200, devPage(row.state))
   })
 
   app.post<{ Body: { state?: string; name?: string } | undefined }>('/auth/dev', (request, reply) => {
@@ -199,7 +222,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     const chosen = row === undefined ? undefined : usableProvider(deps, row.provider_id)
 
     if (row === undefined || name === undefined || name === '' || chosen?.kind !== 'dev') {
-      return page(reply, 400, failedPage('This sign-in link has run out.'))
+      return show(reply, 400, failedPage('This sign-in link has run out.'))
     }
 
     const slug = name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')
@@ -216,7 +239,8 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       .from(login)
       .where(eq(login.ticket_hash, digestOf(input.ticket)))
       .get()
-    if (row === undefined || (request.headers.origin ?? row.origin) !== row.origin) {
+    const fresh = row !== undefined && Date.parse(row.created_at) > now().getTime() - LIFETIME_MS
+    if (row === undefined || !fresh || (request.headers.origin ?? row.origin) !== row.origin) {
       return fail(reply, 404, 'not_found')
     }
     if (row.account_id === null || row.code_hash === null) return reply.code(202).send({ pending: true })

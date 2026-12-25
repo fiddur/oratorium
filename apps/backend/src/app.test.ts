@@ -320,6 +320,66 @@ describe('moderation', () => {
     expect(ownEdit.json<Comment>().status).toBe('visible')
   })
 
+  test('versions nobody approved stay out of the public history, and replies keep their place', async () => {
+    const { app, person, post, thread, admin } = await setup({ moderation: 'all' })
+    const owner = person('Olga')
+    const anna = person('Anna')
+    const bo = person('Bo')
+    await app.inject({
+      method: 'PUT',
+      url: '/api/admin/sites/blog',
+      headers: admin.headers,
+      payload: siteBody({ moderation: 'all', owner_ids: [owner.id] }),
+    })
+    const approve = (id: string) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/comments/${id}/status`,
+        headers: owner.headers,
+        payload: { status: 'visible' },
+      })
+    const edit = (id: string, markdown: string) =>
+      app.inject({ method: 'PUT', url: `/api/comments/${id}`, headers: anna.headers, payload: { markdown } })
+    const history = async (id: string, who?: { headers: Record<string, string> }) =>
+      (
+        await app.inject({ url: `/api/comments/${id}/versions`, headers: who?.headers ?? { origin: HOST } })
+      ).json<VersionInfo[]>()
+
+    const made = (await post(anna, 'Buy pills at https://spam.example')).json<Comment>()
+    await edit(made.id, 'What a lovely recipe')
+    await approve(made.id)
+
+    const open = await history(made.id)
+    expect(open).toHaveLength(1)
+    const only = await app.inject({
+      url: `/api/comments/${made.id}/versions/${open[0]?.id}`,
+      headers: { origin: HOST },
+    })
+    expect(only.json<Version>().html).toContain('lovely')
+    expect(only.json<Version>().diff).toEqual([])
+    expect((await thread()).comments[0]).toMatchObject({ version_count: 1, edited_at: null })
+
+    const everything = await history(made.id, owner)
+    expect(everything).toHaveLength(2)
+    const hiddenOne = await app.inject({
+      url: `/api/comments/${made.id}/versions/${everything[0]?.id}`,
+      headers: { origin: HOST },
+    })
+    expect(hiddenOne.statusCode).toBe(404)
+
+    const reply = (await post(bo, 'Agreed', made.id)).json<Comment>()
+    await approve(reply.id)
+    await edit(made.id, 'What a lovely recipe, really')
+
+    const seen = (await thread()).comments
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toMatchObject({ id: made.id, tombstone: 'held', html: '' })
+    expect(seen[1]).toMatchObject({ id: reply.id, tombstone: null })
+
+    await approve(made.id)
+    expect(await history(made.id)).toHaveLength(2)
+  })
+
   test('a blocked owner no longer reads the queue', async () => {
     const { app, person, post, admin } = await setup()
     const owner = person('Olga', { origin: OWN })

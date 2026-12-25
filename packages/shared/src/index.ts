@@ -10,7 +10,7 @@ export type CommentStatus = (typeof commentStatuses)[number]
 
 export type Role = (typeof roles)[number]
 
-export type Tombstone = 'removed' | 'hidden'
+export type Tombstone = 'removed' | 'hidden' | 'held'
 
 export interface Author {
   id: string

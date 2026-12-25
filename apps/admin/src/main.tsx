@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks'
 
 import type { Routed, Shared } from './shared.ts'
 
-import { dropToken, makeApi } from './api.ts'
+import { dropToken, makeApi, tokenOf } from './api.ts'
 import { relayPass } from './auth.ts'
 import './app.css'
 import { Comment } from './pages/comment.tsx'
@@ -26,8 +26,9 @@ const plain = makeApi()
 const signedOut = (answer: AdminMe): AdminMe => ({ ...answer, me: null, owner_of: [] })
 
 const whoAmI = async (): Promise<AdminMe> => {
+  const used = tokenOf()
   const answer = await plain.get<AdminMe>('/api/admin/me')
-  if (answer.me === null) dropToken()
+  if (answer.me === null && used !== undefined && tokenOf() === used) dropToken()
 
   return answer
 }

@@ -1,6 +1,6 @@
 import type { Comment } from '@oratorium/shared'
 
-import { and, eq, isNotNull } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import type { Deps } from '../deps.ts'
 import type { SiteRow } from './comments.ts'
@@ -13,7 +13,7 @@ const recipients = ({ db }: Pick<Deps, 'db'>, siteId: string, authorId: string |
     .select({ id: account.id, email: account.email })
     .from(siteOwner)
     .innerJoin(account, eq(account.id, siteOwner.account_id))
-    .where(and(eq(siteOwner.site_id, siteId), isNotNull(account.email)))
+    .where(and(eq(siteOwner.site_id, siteId), isNotNull(account.email), isNull(account.blocked_at)))
     .all()
     .flatMap((owner) => (owner.email === null || owner.id === authorId ? [] : [owner.email]))
 

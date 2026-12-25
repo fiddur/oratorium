@@ -15,6 +15,7 @@ export type SignInResult = { session: Session } | { failed: SignInFailure }
 export interface SignInOptions {
   provider_id?: string | undefined
   setup_token?: string | undefined
+  late?: ((session: Session) => void) | undefined
 }
 
 interface Ticket {
@@ -65,18 +66,30 @@ export const relayPass = (): void => {
   window.close()
 }
 
-const passFor = (state: string, popup: Window): Promise<{ code: string } | { failed: SignInFailure }> =>
+type Answer = { code: string } | { failed: SignInFailure }
+
+const passFor = (state: string, popup: Window, late: (code: string) => void): Promise<Answer> =>
   new Promise((resolve) => {
-    const settle = (answer: { code: string } | { failed: SignInFailure }): void => {
+    let told = false
+    const stop = (): void => {
       removeEventListener('message', onMessage)
       removeEventListener('storage', onStorage)
       clearInterval(watch)
       clearTimeout(patience)
+    }
+    const tell = (answer: Answer): void => {
+      if (told) return
+
+      told = true
       resolve(answer)
     }
     const take = (pass: string | undefined): void => {
       const [given, code] = pass?.split('.') ?? []
-      if (given === state && code !== undefined) settle({ code })
+      if (given !== state || code === undefined) return
+
+      stop()
+      if (told) late(code)
+      else tell({ code })
     }
     const onMessage = (event: MessageEvent<unknown>): void => {
       if (event.origin === location.origin) take(passOf(event.data))
@@ -91,15 +104,22 @@ const passFor = (state: string, popup: Window): Promise<{ code: string } | { fai
       if (!popup.closed) return
 
       clearInterval(watch)
-      setTimeout(() => settle({ failed: 'closed' }), SETTLE_MS)
+      setTimeout(() => tell({ failed: 'closed' }), SETTLE_MS)
     }, WATCH_MS)
-    const patience = setTimeout(() => settle({ failed: 'expired' }), PATIENCE_MS)
+    const patience = setTimeout(() => {
+      stop()
+      tell({ failed: 'expired' })
+    }, PATIENCE_MS)
 
     addEventListener('message', onMessage)
     addEventListener('storage', onStorage)
   })
 
-export const signIn = async ({ provider_id, setup_token }: SignInOptions = {}): Promise<SignInResult> => {
+export const signIn = async ({
+  provider_id,
+  setup_token,
+  late,
+}: SignInOptions = {}): Promise<SignInResult> => {
   const popup = window.open('', 'oratorium-login', 'popup,width=460,height=640')
   if (popup === null) return { failed: 'popup' }
 
@@ -116,7 +136,11 @@ export const signIn = async ({ provider_id, setup_token }: SignInOptions = {}): 
       ? `/auth/login?state=${state}`
       : `/auth/start/${encodeURIComponent(provider_id)}?state=${state}`
 
-  const answer = await passFor(made.state, popup)
+  const answer = await passFor(made.state, popup, (code) => {
+    void claim(made.ticket, code).then((result) => {
+      if ('session' in result) late?.(result.session)
+    })
+  })
   if (!popup.closed) popup.close()
 
   return 'failed' in answer ? answer : claim(made.ticket, answer.code)
@@ -125,7 +149,8 @@ export const signIn = async ({ provider_id, setup_token }: SignInOptions = {}): 
 const FAILURES: Record<SignInFailure, string> = {
   popup: 'Your browser stopped the sign-in window. Allow pop-ups for this page and try again.',
   refused: 'The server did not start the sign-in. Try again in a moment.',
-  closed: 'The sign-in window was closed before you were signed in.',
+  closed:
+    'The sign-in window seems to be closed. If you are still signing in there, carry on: this page follows.',
   expired: 'The sign-in took too long and was given up. Try again.',
 }
 

@@ -1,4 +1,4 @@
-import type { AdminMe, Provider, ServerInfo } from '@oratorium/shared'
+import type { AdminMe, Provider, ServerInfo, Session } from '@oratorium/shared'
 
 import { useMemo, useState } from 'preact/hooks'
 
@@ -61,12 +61,15 @@ const Become = ({ token, ready }: { token: string; ready: boolean }) => {
   const become = () => {
     setBusy(true)
     setFailure(undefined)
-    void signIn({ setup_token: token }).then((result) => {
+    const enter = (session: Session): void => {
+      keepToken(session.token)
+      location.assign('/admin/')
+    }
+    void signIn({ setup_token: token, late: enter }).then((result) => {
       setBusy(false)
       if ('failed' in result) return setFailure(signInSentence(result.failed))
 
-      keepToken(result.session.token)
-      location.assign('/admin/')
+      enter(result.session)
     })
   }
 

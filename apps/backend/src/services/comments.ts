@@ -1,4 +1,4 @@
-import type { Comment, CommentStatus, Version, VersionInfo } from '@oratorium/shared'
+import type { Comment, CommentStatus, Tombstone, Version, VersionInfo } from '@oratorium/shared'
 import type { CommentInput } from '@oratorium/shared/schemas'
 import type { SQL } from 'drizzle-orm'
 
@@ -31,6 +31,7 @@ interface Entry {
   author: Account
   latest: VersionRow
   version_count: number
+  public_count: number
 }
 
 export const ownerIds = (db: Database, siteId: string): Set<string> =>
@@ -52,9 +53,17 @@ const LATEST = sql`"comment_version".rowid = (select max(v.rowid) from comment_v
 
 const VERSION_COUNT = sql<number>`(select count(*) from comment_version v where v.comment_id = "comment".id)`
 
+const PUBLIC_COUNT = sql<number>`(select count(*) from comment_version v where v.comment_id = "comment".id and v.held = 0)`
+
 const entriesWhere = (db: Database, where: SQL): Entry[] =>
   db
-    .select({ comment, author: account, latest: commentVersion, version_count: VERSION_COUNT })
+    .select({
+      comment,
+      author: account,
+      latest: commentVersion,
+      version_count: VERSION_COUNT,
+      public_count: PUBLIC_COUNT,
+    })
     .from(comment)
     .innerJoin(account, eq(account.id, comment.account_id))
     .innerJoin(commentVersion, and(eq(commentVersion.comment_id, comment.id), LATEST))
@@ -69,8 +78,9 @@ interface View {
   owners: Set<string>
 }
 
-const toComment = ({ deps, viewer, owners }: View, entry: Entry): Comment => {
+const toComment = ({ deps, viewer, owners, moderator }: View, entry: Entry): Comment => {
   const mine = viewer?.id === entry.comment.account_id
+  const versions = mine || moderator ? entry.version_count : Math.max(entry.public_count, 1)
 
   return {
     id: entry.comment.id,
@@ -86,10 +96,16 @@ const toComment = ({ deps, viewer, owners }: View, entry: Entry): Comment => {
     status: entry.comment.status,
     tombstone: null,
     created_at: entry.comment.created_at,
-    edited_at: entry.version_count > 1 ? entry.latest.created_at : null,
-    version_count: entry.version_count,
+    edited_at: versions > 1 ? entry.latest.created_at : null,
+    version_count: versions,
     mine,
   }
+}
+
+const stoneOf = (entry: Entry): Tombstone => {
+  if (entry.comment.removed_at !== null) return 'removed'
+
+  return entry.comment.status === 'hidden' ? 'hidden' : 'held'
 }
 
 const toTombstone = (entry: Entry): Comment => ({
@@ -99,7 +115,7 @@ const toTombstone = (entry: Entry): Comment => ({
   html: '',
   markdown: null,
   status: 'visible',
-  tombstone: entry.comment.removed_at === null ? 'hidden' : 'removed',
+  tombstone: stoneOf(entry),
   created_at: entry.comment.created_at,
   edited_at: null,
   version_count: 0,
@@ -109,9 +125,6 @@ const toTombstone = (entry: Entry): Comment => ({
 const readable = (view: View, entry: Entry): boolean =>
   entry.comment.removed_at === null &&
   (entry.comment.status === 'visible' || view.moderator || entry.comment.account_id === view.viewer?.id)
-
-const standsIn = (entry: Entry): boolean =>
-  entry.comment.removed_at !== null || entry.comment.status === 'hidden'
 
 export const pageOf = (db: Reader, siteId: string, key: string) =>
   db
@@ -147,14 +160,10 @@ export const threadOf = (
     const parent = entry.comment.parent_id === null ? undefined : byId.get(entry.comment.parent_id)
 
     if (readable(view, entry)) {
-      const shown = parent === undefined || readable(view, parent) || standsIn(parent)
-
-      return shown ? [toComment(view, entry)] : []
+      return [toComment(view, entry)]
     }
 
-    return parent === undefined && standsIn(entry) && repliesTo.has(entry.comment.id)
-      ? [toTombstone(entry)]
-      : []
+    return parent === undefined && repliesTo.has(entry.comment.id) ? [toTombstone(entry)] : []
   })
 }
 
@@ -262,6 +271,7 @@ export const createComment = (
 
   const id = newId()
   const at = now().toISOString()
+  const status = firstStatus(db, row, viewer)
 
   const pageId = db.transaction((tx) => {
     const page_id = ensurePage(tx, at, row.id, input)
@@ -271,7 +281,7 @@ export const createComment = (
         page_id,
         parent_id: parent === undefined ? null : (parent.parent_id ?? parent.id),
         account_id: viewer.id,
-        status: firstStatus(db, row, viewer),
+        status,
         created_at: at,
       })
       .run()
@@ -281,6 +291,7 @@ export const createComment = (
         comment_id: id,
         markdown: input.markdown,
         html: renderMarkdown(input.markdown),
+        held: status !== 'visible',
         created_at: at,
       })
       .run()
@@ -308,7 +319,7 @@ export const contextOf = (db: Database, commentId: string): Context | undefined 
     .where(eq(comment.id, commentId))
     .get()
 
-const latestOf = (db: Database, commentId: string): VersionRow | undefined =>
+const latestOf = (db: Reader, commentId: string): VersionRow | undefined =>
   db
     .select()
     .from(commentVersion)
@@ -316,11 +327,17 @@ const latestOf = (db: Database, commentId: string): VersionRow | undefined =>
     .orderBy(sql`${commentVersion.created_at} desc`, sql`rowid desc`)
     .get()
 
-const versionRows = (db: Database, commentId: string): { id: string; created_at: string }[] =>
+const versionRows = (
+  db: Database,
+  commentId: string,
+  everything: boolean,
+): { id: string; created_at: string }[] =>
   db
     .select({ id: commentVersion.id, created_at: commentVersion.created_at })
     .from(commentVersion)
-    .where(eq(commentVersion.comment_id, commentId))
+    .where(
+      and(eq(commentVersion.comment_id, commentId), everything ? undefined : eq(commentVersion.held, false)),
+    )
     .orderBy(commentVersion.created_at, sql`rowid`)
     .all()
 
@@ -343,7 +360,9 @@ export const editComment = (
 
   if (latestOf(db, context.comment.id)?.markdown !== markdown) {
     if (tooFast(deps, viewer.id)) return { error: 'rate' }
-    if (versionRows(db, context.comment.id).length >= MAX_VERSIONS) return { error: 'full' }
+    if (versionRows(db, context.comment.id, true).length >= MAX_VERSIONS) return { error: 'full' }
+
+    const again = heldAgain(db, context, viewer)
 
     db.transaction((tx) => {
       tx.insert(commentVersion)
@@ -352,10 +371,11 @@ export const editComment = (
           comment_id: context.comment.id,
           markdown,
           html: renderMarkdown(markdown),
+          held: again || context.comment.status !== 'visible',
           created_at: deps.now().toISOString(),
         })
         .run()
-      if (heldAgain(db, context, viewer)) {
+      if (again) {
         tx.update(comment).set({ status: 'pending' }).where(eq(comment.id, context.comment.id)).run()
       }
     })
@@ -406,18 +426,23 @@ export const removeComment = (
   return undefined
 }
 
-const historyOpen = (db: Database, context: Context, viewer: Account | undefined): boolean =>
-  context.comment.removed_at === null &&
-  (context.comment.status === 'visible' ||
-    context.comment.account_id === viewer?.id ||
-    canModerate(db, context.site.id, viewer))
+const historyOpen = (context: Context, viewer: Account | undefined, privileged: boolean): boolean =>
+  context.comment.removed_at === null && (context.comment.status === 'visible' || privileged)
+
+const seesAll = (db: Database, context: Context, viewer: Account | undefined): boolean =>
+  context.comment.account_id === viewer?.id || canModerate(db, context.site.id, viewer)
 
 export const versionsOf = (
   { db }: Pick<Deps, 'db'>,
   context: Context,
   viewer: Account | undefined,
-): VersionInfo[] | undefined =>
-  historyOpen(db, context, viewer) ? versionRows(db, context.comment.id) : undefined
+): VersionInfo[] | undefined => {
+  const privileged = seesAll(db, context, viewer)
+
+  return historyOpen(context, viewer, privileged)
+    ? versionRows(db, context.comment.id, privileged)
+    : undefined
+}
 
 export const versionOf = (
   { db, config }: Pick<Deps, 'db' | 'config'>,
@@ -425,10 +450,13 @@ export const versionOf = (
   viewer: Account | undefined,
   versionId: string,
 ): Version | undefined => {
-  if (!historyOpen(db, context, viewer)) return undefined
+  const privileged = seesAll(db, context, viewer)
+  if (!historyOpen(context, viewer, privileged)) return undefined
 
-  const rows = versionRows(db, context.comment.id)
+  const rows = versionRows(db, context.comment.id, privileged)
   const index = rows.findIndex((row) => row.id === versionId)
+  if (index === -1) return undefined
+
   const [before, shown] = db
     .select()
     .from(commentVersion)
@@ -437,7 +465,7 @@ export const versionOf = (
     .all()
   const chosen = shown ?? before
 
-  return index === -1 || chosen === undefined
+  return chosen === undefined
     ? undefined
     : {
         id: chosen.id,
@@ -448,5 +476,13 @@ export const versionOf = (
 }
 
 export const setStatus = ({ db }: Pick<Deps, 'db'>, commentId: string, status: CommentStatus): void => {
-  db.update(comment).set({ status }).where(eq(comment.id, commentId)).run()
+  db.transaction((tx) => {
+    tx.update(comment).set({ status }).where(eq(comment.id, commentId)).run()
+    if (status !== 'visible') return
+
+    const latest = latestOf(tx, commentId)
+    if (latest !== undefined) {
+      tx.update(commentVersion).set({ held: false }).where(eq(commentVersion.id, latest.id)).run()
+    }
+  })
 }

@@ -31,6 +31,7 @@ CREATE TABLE `comment_version` (
 	`comment_id` text NOT NULL,
 	`markdown` text NOT NULL,
 	`html` text NOT NULL,
+	`held` integer DEFAULT false NOT NULL,
 	`created_at` text NOT NULL,
 	CONSTRAINT `fk_comment_version_comment_id_comment_id_fk` FOREIGN KEY (`comment_id`) REFERENCES `comment`(`id`) ON DELETE CASCADE
 );

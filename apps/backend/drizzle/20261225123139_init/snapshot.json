@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "4132e856-ef27-4932-9b2a-a30c388f2ea4",
+  "id": "f5e059cc-1d89-45b7-af7e-27129a6a92e2",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -275,6 +275,16 @@
       "default": null,
       "generated": null,
       "name": "html",
+      "entityType": "columns",
+      "table": "comment_version"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "name": "held",
       "entityType": "columns",
       "table": "comment_version"
     },

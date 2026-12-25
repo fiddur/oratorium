@@ -1,4 +1,4 @@
-import type { AdminMe } from '@oratorium/shared'
+import type { AdminMe, Session } from '@oratorium/shared'
 
 import { useState } from 'preact/hooks'
 
@@ -16,12 +16,15 @@ export const SignIn = ({ seen, done }: { seen: AdminMe; done: () => void }) => {
   const start = (provider_id: string) => {
     setBusy(true)
     setFailure(undefined)
-    void signIn({ provider_id }).then((result) => {
+    const enter = (session: Session): void => {
+      keepToken(session.token)
+      done()
+    }
+    void signIn({ provider_id, late: enter }).then((result) => {
       setBusy(false)
       if ('failed' in result) return setFailure(signInSentence(result.failed))
 
-      keepToken(result.session.token)
-      done()
+      enter(result.session)
     })
   }
 

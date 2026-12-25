@@ -41,7 +41,7 @@ const shell = (title: string, body: Html, script = false): string =>
           <div class="brand">Oratorium</div>
           ${body}
         </main>
-        ${script ? raw('<script src="/auth/close.js"></script>') : ''}
+        ${script ? raw('<script src="/auth/done.js"></script>') : ''}
       </body>
     </html>`.html
 
@@ -83,10 +83,22 @@ export const loginPage = ({ state, site_name, host, providers }: LoginView): str
       <p class="foot">This window closes by itself when you are signed in.</p>`,
   )
 
-export const donePage = (): string =>
+export interface DoneView {
+  state: string
+  code: string
+  origin: string
+  return_url: string | null
+}
+
+export const donePage = ({ state, code, origin, return_url }: DoneView): string =>
   shell(
     'Signed in',
-    html`<div>
+    html`<div
+      id="handover"
+      data-pass="${state}.${code}"
+      data-origin="${origin}"
+      data-return="${return_url ?? ''}"
+    >
       <h1>You are signed in</h1>
       <p class="quiet">This window closes by itself. If it stays open, close it and go back to the page.</p>
     </div>`,

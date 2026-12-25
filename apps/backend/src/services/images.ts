@@ -1,5 +1,5 @@
-import { eq, sum } from 'drizzle-orm'
-import { existsSync, mkdirSync } from 'node:fs'
+import { and, eq, inArray, sql, sum } from 'drizzle-orm'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
@@ -121,15 +121,40 @@ export const imageFile = (
 export const avatarFile = (config: Config, accountId: string): string =>
   path.join(avatarDir(config), `${accountId}.webp`)
 
+const MAX_AVATAR_BYTES = 5_000_000
+
+const limited = async (body: Response['body']): Promise<Buffer | undefined> => {
+  if (body === null) return undefined
+
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for await (const chunk of body) {
+    total += chunk.length
+    if (total > MAX_AVATAR_BYTES) return undefined
+    chunks.push(chunk)
+  }
+
+  return Buffer.concat(chunks)
+}
+
+const fetchPicture = async (deps: Deps, url: string, hops: number): Promise<Buffer | undefined> => {
+  const target = URL.parse(url)
+  if (target?.protocol !== 'https:' || !(await deps.public_host(target.hostname))) return undefined
+
+  const answered = await deps.fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
+  const next = answered.headers.get('location')
+  if (answered.status >= 300 && answered.status < 400 && next !== null) {
+    return hops === 0 ? undefined : fetchPicture(deps, new URL(next, target).href, hops - 1)
+  }
+  if (!answered.ok || Number(answered.headers.get('content-length') ?? 0) > MAX_AVATAR_BYTES) return undefined
+
+  return limited(answered.body)
+}
+
 export const storeAvatar = async (deps: Deps, accountId: string, url: string): Promise<void> => {
   try {
-    if (!url.startsWith('https://')) return
-
-    const answered = await deps.fetch(url, { signal: AbortSignal.timeout(8000) })
-    if (!answered.ok) return
-
-    const bytes = Buffer.from(await answered.arrayBuffer())
-    if (bytes.length > 5_000_000) return
+    const bytes = await fetchPicture(deps, url, 3)
+    if (bytes === undefined) return
 
     mkdirSync(avatarDir(deps.config), { recursive: true })
     await sharp(bytes, { failOn: 'error' })
@@ -145,5 +170,39 @@ export const storeAvatar = async (deps: Deps, accountId: string, url: string): P
       .run()
   } catch (failure) {
     deps.warn(`Could not store the picture for ${accountId}: ${String(failure)}`)
+  }
+}
+
+const mentioned = (markdown: string[]): string[] => [
+  ...new Set(
+    markdown.flatMap((text) =>
+      [...text.matchAll(/\/api\/images\/([a-z0-9]+)/g)].map((found) => found[1] ?? ''),
+    ),
+  ),
+]
+
+export const releaseImages = (
+  { db, config }: Pick<Deps, 'db' | 'config'>,
+  accountId: string,
+  markdown: string[],
+): void => {
+  const ids = mentioned(markdown)
+  if (ids.length === 0) return
+
+  const unused = db
+    .select()
+    .from(image)
+    .where(
+      and(
+        eq(image.account_id, accountId),
+        inArray(image.id, ids),
+        sql`not exists (select 1 from comment_version v where instr(v.markdown, '/api/images/' || ${image.id}) > 0)`,
+      ),
+    )
+    .all()
+
+  for (const found of unused) {
+    db.delete(image).where(eq(image.id, found.id)).run()
+    rmSync(fileOf(config, found.id, found.content_type), { force: true })
   }
 }

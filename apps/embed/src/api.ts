@@ -8,6 +8,7 @@ interface Options {
 
 export interface Api {
   server: string
+  key: string
   token: () => string | null
   setToken: (token: string | null) => void
   call: <T>(path: string, options?: Options) => Promise<Result<T>>
@@ -57,5 +58,5 @@ export const createApi = (server: string): Api => {
     }
   }
 
-  return { server, token, setToken, call }
+  return { server, key, token, setToken, call }
 }

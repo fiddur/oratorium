@@ -29,7 +29,8 @@ const link = (scope, text) => scope.getByRole('button', { name: text, exact: tru
 
 const run = async () => {
   const browser = await chromium.launch()
-  const page = await browser.newPage({ viewport: { width: 1040, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1040, height: 900 } })
+  const page = await context.newPage()
   const errors = []
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()))
   page.on('pageerror', (failure) => errors.push(String(failure)))
@@ -120,6 +121,33 @@ const run = async () => {
   await link(shown, 'Hide').click()
   await link(page.locator('.item.held', { hasText: `Dark syrup ${stamp}` }), 'Show again').waitFor()
   say('ok hidden on the page', 'the owner can show it again')
+
+  await link(page.locator('.who'), 'Sign out').click()
+  await page.locator('button.idp').first().waitFor()
+  const loose = await context.newPage()
+  page.once('popup', (popup) => {
+    const move = () => {
+      if (!popup.url().includes('/auth/')) return
+
+      popup.off('framenavigated', move)
+      const address = popup.url()
+      void popup.close().then(() => loose.goto(address))
+    }
+    popup.on('framenavigated', move)
+    move()
+  })
+  await page.locator('button.idp').first().click()
+  await loose.waitForSelector('input[name=name]')
+  await loose.fill('input[name=name]', 'Maria K')
+  await loose.click('button[type=submit]')
+  await page.locator('.who strong').first().waitFor()
+  expect(
+    'signs in when the window lost its link to the page',
+    await page.locator('.who strong').first().innerText(),
+    'Maria K',
+  )
+  expect('the code is gone from the address', loose.url().includes('oratorium-pass'), false)
+  await loose.close()
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 }, colorScheme: 'dark' })
   await phone.goto(`${base}/demo?site=field-notes`)

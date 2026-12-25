@@ -32,6 +32,7 @@ export const testDeps = (overrides: Partial<Deps> = {}, env: Record<string, stri
       return new Date(clock.at)
     },
     fetch: () => Promise.reject(new Error('no network in tests')),
+    public_host: () => Promise.resolve(true),
     send_mail: (mail) => {
       mails.push(mail)
 

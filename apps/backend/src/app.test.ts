@@ -1,4 +1,13 @@
-import type { Comment, ModerationList, Person, Provider, Site, Thread, Version } from '@oratorium/shared'
+import type {
+  Comment,
+  ModerationList,
+  Person,
+  Provider,
+  Site,
+  Thread,
+  Version,
+  VersionInfo,
+} from '@oratorium/shared'
 
 import sharp from 'sharp'
 import { describe, expect, test } from 'vitest'
@@ -127,10 +136,77 @@ describe('threads', () => {
 
     const versions = (
       await app.inject({ url: `/api/comments/${first.id}/versions`, headers: { origin: HOST } })
-    ).json<Version[]>()
+    ).json<VersionInfo[]>()
     expect(versions).toHaveLength(2)
-    expect(versions[1]?.diff).toContainEqual({ op: 'removed', text: '20' })
-    expect(versions[1]?.diff).toContainEqual({ op: 'added', text: '25' })
+
+    const versionAt = async (index: number) =>
+      (
+        await app.inject({
+          url: `/api/comments/${first.id}/versions/${versions[index]?.id}`,
+          headers: { origin: HOST },
+        })
+      ).json<Version>()
+    const latest = await versionAt(1)
+    expect(latest.diff).toContainEqual({ op: 'removed', text: '20' })
+    expect(latest.diff).toContainEqual({ op: 'added', text: '25' })
+    expect(latest.html).toContain('25 minutes')
+
+    const original = await versionAt(0)
+    expect(original.diff).toEqual([])
+    expect(original.html).toContain('20 minutes')
+  })
+
+  test('edits are limited in pace and in number', async () => {
+    const { app, person, post, clock } = await setup()
+    const anna = person('Anna')
+    const first = (await post(anna, 'Version 0')).json<Comment>()
+    const edit = (markdown: string) =>
+      app.inject({
+        method: 'PUT',
+        url: `/api/comments/${first.id}`,
+        headers: anna.headers,
+        payload: { markdown },
+      })
+
+    const quick = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((round) => edit(`Version ${round}`)))
+    expect(quick.map((answered) => answered.statusCode)).toEqual([200, 200, 200, 200, 200, 200, 200, 429])
+
+    let last = 0
+    for (let round = 9; round < 60 && last !== 409; round += 1) {
+      clock.at += 61_000
+      last = (await edit(`Version ${round}`)).statusCode
+    }
+    expect(last).toBe(409)
+
+    const versions = (await app.inject({ url: `/api/comments/${first.id}/versions` })).json<VersionInfo[]>()
+    expect(versions).toHaveLength(30)
+  })
+
+  test('a page keeps to the addresses of its site, and a refused reply leaves nothing behind', async () => {
+    const { app, person } = await setup()
+    const anna = person('Anna')
+    const write = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: '/api/sites/blog/comments', headers: anna.headers, payload })
+
+    const elsewhere = await write({
+      page_key: 'post-9',
+      page_url: 'https://evil.example/phish',
+      page_title: 'Verify your account',
+      markdown: 'hello',
+    })
+    expect(elsewhere.statusCode).toBe(400)
+    expect(elsewhere.json()).toEqual({ error: 'page' })
+
+    const orphan = await write({
+      page_key: 'post-9',
+      page_url: `${HOST}/post-9`,
+      parent_id: 'nothing',
+      markdown: 'hello',
+    })
+    expect(orphan.statusCode).toBe(400)
+
+    const real = await write({ page_key: 'post-9', page_url: `${HOST}/post-9`, markdown: 'hello' })
+    expect(real.statusCode).toBe(201)
   })
 
   test('a removed comment leaves a marker only when it has replies', async () => {
@@ -157,6 +233,7 @@ describe('moderation', () => {
   test('holds the first comment from a new person until an owner approves it', async () => {
     const { app, person, post, thread, admin, mails } = await setup({ moderation: 'first', notify: 'held' })
     const owner = person('Olga')
+    const ownerAtHome = person('Olga', { origin: OWN })
     const anna = person('Anna')
     await app.inject({
       method: 'PUT',
@@ -175,7 +252,7 @@ describe('moderation', () => {
     expect(mails[0]?.to).toEqual(['olga@example.org'])
 
     const queue = (
-      await app.inject({ url: '/api/moderation/comments', headers: owner.headers })
+      await app.inject({ url: '/api/moderation/comments', headers: ownerAtHome.headers })
     ).json<ModerationList>()
     expect(queue.pending_count).toBe(1)
     expect(queue.comments[0]).toMatchObject({ id: held.id, author: { name: 'Anna', email: null } })
@@ -198,6 +275,74 @@ describe('moderation', () => {
     expect((await thread()).comments).toHaveLength(1)
     expect((await post(anna, 'Second words')).json<Comment>().status).toBe('visible')
     expect((await post(owner, 'From the owner')).json<Comment>().author?.owner).toBe(true)
+  })
+
+  test('where everything is held, an edit to an approved comment waits again', async () => {
+    const { app, person, post, thread, admin, mails } = await setup({ moderation: 'all', notify: 'held' })
+    const owner = person('Olga')
+    const anna = person('Anna')
+    await app.inject({
+      method: 'PUT',
+      url: '/api/admin/sites/blog',
+      headers: admin.headers,
+      payload: siteBody({ moderation: 'all', notify: 'held', owner_ids: [owner.id] }),
+    })
+
+    const made = (await post(anna, 'Nice post')).json<Comment>()
+    await app.inject({
+      method: 'POST',
+      url: `/api/comments/${made.id}/status`,
+      headers: owner.headers,
+      payload: { status: 'visible' },
+    })
+    expect((await thread()).comments).toHaveLength(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    const before = mails.length
+
+    const edited = await app.inject({
+      method: 'PUT',
+      url: `/api/comments/${made.id}`,
+      headers: anna.headers,
+      payload: { markdown: 'Buy pills at https://spam.example' },
+    })
+    expect(edited.json<Comment>().status).toBe('pending')
+    expect((await thread()).comments).toHaveLength(0)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(mails).toHaveLength(before + 1)
+
+    const byOwner = (await post(owner, 'From the owner')).json<Comment>()
+    const ownEdit = await app.inject({
+      method: 'PUT',
+      url: `/api/comments/${byOwner.id}`,
+      headers: owner.headers,
+      payload: { markdown: 'From the owner, corrected' },
+    })
+    expect(ownEdit.json<Comment>().status).toBe('visible')
+  })
+
+  test('a blocked owner no longer reads the queue', async () => {
+    const { app, person, post, admin } = await setup()
+    const owner = person('Olga', { origin: OWN })
+    await app.inject({
+      method: 'PUT',
+      url: '/api/admin/sites/blog',
+      headers: admin.headers,
+      payload: siteBody({ owner_ids: [owner.id] }),
+    })
+    await post(person('Anna'), 'Hello')
+    const queue = async () =>
+      (
+        await app.inject({ url: '/api/moderation/comments?status=all', headers: owner.headers })
+      ).json<ModerationList>()
+    expect((await queue()).comments).toHaveLength(1)
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/admin/people/${owner.id}/block`,
+      headers: admin.headers,
+      payload: { note: '', hide_comments: false },
+    })
+    expect((await queue()).comments).toHaveLength(0)
   })
 
   test('a hidden comment stays readable to its author and leaves a marker above replies', async () => {
@@ -242,6 +387,50 @@ describe('moderation', () => {
 
     await app.inject({ method: 'POST', url: `/api/admin/people/${troll.id}/unblock`, headers: admin.headers })
     expect((await post(troll, 'I am back')).statusCode).toBe(201)
+  })
+})
+
+describe('where a session may be used', () => {
+  test('a sign-in made on one site does not work on another, with or without an Origin header', async () => {
+    const { app, admin, person, post } = await setup()
+    const other = 'https://other.example'
+    await app.inject({
+      method: 'POST',
+      url: '/api/admin/sites',
+      headers: admin.headers,
+      payload: siteBody({ id: 'other', name: 'Other', origins: [other] }),
+    })
+    const anna = person('Anna')
+    const made = (await post(anna, 'On the blog')).json<Comment>()
+    const visiting = person('Fredrik', { origin: other })
+    const bare = { authorization: visiting.headers.authorization }
+
+    const hide = (headers: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/comments/${made.id}/status`,
+        headers,
+        payload: { status: 'hidden' },
+      })
+    expect((await hide(bare)).statusCode).toBe(403)
+    expect((await hide({ ...bare, origin: HOST })).statusCode).toBe(401)
+
+    const write = await app.inject({
+      method: 'POST',
+      url: '/api/sites/blog/comments',
+      headers: bare,
+      payload: { page_key: 'post-1', page_url: `${HOST}/post-1`, markdown: 'hello' },
+    })
+    expect(write.statusCode).toBe(403)
+
+    const queue = await app.inject({ url: '/api/moderation/comments?status=all', headers: visiting.headers })
+    expect(queue.statusCode).toBe(401)
+    expect((await app.inject({ url: '/api/moderation/comments?status=all', headers: bare })).statusCode).toBe(
+      401,
+    )
+    expect((await app.inject({ url: '/api/moderation/comments', headers: admin.headers })).statusCode).toBe(
+      200,
+    )
   })
 })
 
@@ -347,5 +536,56 @@ describe('pictures', () => {
       payload: png,
     })
     expect(anonymous.statusCode).toBe(401)
+  })
+
+  test('a picture goes when the last comment using it is deleted', async () => {
+    const { app, person, post } = await setup()
+    const anna = person('Anna')
+    const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#a33' } })
+      .png()
+      .toBuffer()
+    const { path } = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/images',
+        headers: { ...anna.headers, 'content-type': 'image/png' },
+        payload: png,
+      })
+    ).json<{ path: string }>()
+
+    const first = (await post(anna, `One ![](${path})`)).json<Comment>()
+    const second = (await post(anna, `Two ![](${path})`)).json<Comment>()
+    const remove = (id: string) =>
+      app.inject({ method: 'DELETE', url: `/api/comments/${id}`, headers: anna.headers })
+
+    await remove(first.id)
+    expect((await app.inject({ url: path })).statusCode).toBe(200)
+
+    await remove(second.id)
+    expect((await app.inject({ url: path })).statusCode).toBe(404)
+  })
+})
+
+describe('addresses', () => {
+  test('a site keeps plain origins whatever was typed', async () => {
+    const { app, admin } = await setup()
+    const saved = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/sites/blog',
+      headers: admin.headers,
+      payload: siteBody({
+        origins: ['https://User@Blog.Example.org:443/path?x=1', 'http://localhost:8080/'],
+      }),
+    })
+
+    expect(saved.json<Site>().origins).toEqual(['https://blog.example.org', 'http://localhost:8080'])
+  })
+
+  test('the admin pages may not be framed', async () => {
+    const { app } = await setup()
+    const shell = await app.inject({ url: '/admin/' })
+
+    expect(shell.headers['x-frame-options']).toBe('DENY')
+    expect(shell.headers['content-security-policy']).toContain("frame-ancestors 'none'")
   })
 })

@@ -9,9 +9,9 @@ import type { Deps } from '../deps.ts'
 import type { Profile } from '../services/accounts.ts'
 
 import { login } from '../db/schema.ts'
-import { bodyOf, fail, setupTokenOk, textOf } from '../http.ts'
+import { bodyOf, fail, sameText, setupTokenOk, textOf } from '../http.ts'
 import { devPage, donePage, failedPage, loginPage } from '../pages.ts'
-import { adminExists, issueSession, makeAdmin, signedFor, signInWith, toMe } from '../services/accounts.ts'
+import { accountOf, adminExists, issueSession, makeAdmin, signInWith, toMe } from '../services/accounts.ts'
 import { authorizeUrl, fetchProfile } from '../services/idp.ts'
 import { storeAvatar } from '../services/images.ts'
 import { publicProviders, redirectUri, usableProvider } from '../services/providers.ts'
@@ -20,7 +20,16 @@ import { digestOf, mintToken } from '../tokens.ts'
 
 const LIFETIME_MS = 15 * 60_000
 
-const CLOSE_SCRIPT = 'setTimeout(function () { window.close() }, 400)\n'
+const DONE_SCRIPT = `(function () {
+  var data = document.getElementById('handover').dataset
+  if (window.opener) {
+    window.opener.postMessage({ oratorium: data.pass }, data.origin)
+    setTimeout(function () { window.close() }, 400)
+  } else if (data.return) {
+    location.replace(data.return + '#oratorium-pass=' + data.pass)
+  }
+})()
+`
 
 type LoginRow = typeof login.$inferSelect
 
@@ -46,7 +55,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     const row = db.select().from(login).where(eq(login.state, state)).get()
     const fresh = row !== undefined && Date.parse(row.created_at) > now().getTime() - LIFETIME_MS
 
-    return fresh && row.session_token === null ? row : undefined
+    return fresh && row.account_id === null ? row : undefined
   }
 
   const finish = (reply: FastifyReply, row: LoginRow, profile: Profile): FastifyReply => {
@@ -54,19 +63,21 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (row.setup && !adminExists(db)) makeAdmin(deps, account.id)
     if (profile.avatar_url !== null) void storeAvatar(deps, account.id, profile.avatar_url)
 
-    db.update(login)
-      .set({ session_token: issueSession(deps, account.id, row.origin) })
-      .where(eq(login.state, row.state))
-      .run()
+    const { token: code, token_hash: code_hash } = mintToken()
+    db.update(login).set({ account_id: account.id, code_hash }).where(eq(login.state, row.state)).run()
 
-    return page(reply, 200, donePage())
+    return page(
+      reply,
+      200,
+      donePage({ state: row.state, code, origin: row.origin, return_url: row.return_url }),
+    )
   }
 
-  app.get('/auth/close.js', (_request, reply) =>
+  app.get('/auth/done.js', (_request, reply) =>
     reply
       .type('text/javascript; charset=utf-8')
       .header('cache-control', 'public, max-age=3600')
-      .send(CLOSE_SCRIPT),
+      .send(DONE_SCRIPT),
   )
 
   app.post('/api/auth/tickets', (request, reply) => {
@@ -78,6 +89,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (origin !== config.origin && row?.origins.includes(origin) !== true) return fail(reply, 403, 'origin')
 
     const at = now()
+    const back = input.return_url === undefined ? undefined : new URL(input.return_url)
     const { token: ticket, token_hash: ticket_hash } = mintToken()
     const state = mintToken().token
 
@@ -93,6 +105,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
         origin,
         site_id: row?.id ?? null,
         setup: setupTokenOk(deps, input.setup_token),
+        return_url: back?.origin === origin ? back.origin + back.pathname + back.search : null,
         created_at: at.toISOString(),
       })
       .run()
@@ -206,14 +219,14 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (row === undefined || (request.headers.origin ?? row.origin) !== row.origin) {
       return fail(reply, 404, 'not_found')
     }
-    if (row.session_token === null) return reply.code(202).send({ pending: true })
+    if (row.account_id === null || row.code_hash === null) return reply.code(202).send({ pending: true })
+    if (!sameText(digestOf(input.code), row.code_hash)) return fail(reply, 403, 'invalid')
 
-    const token = row.session_token
-    const signed = signedFor(deps, token, undefined)
     db.delete(login).where(eq(login.state, row.state)).run()
+    const signed = accountOf(db, row.account_id)
     if (signed === undefined) return fail(reply, 404, 'not_found')
 
-    const session: Session = { token, me: toMe(config, signed.account) }
+    const session: Session = { token: issueSession(deps, signed.id, row.origin), me: toMe(config, signed) }
 
     return reply.header('cache-control', 'no-store').send(session)
   })

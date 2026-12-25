@@ -34,6 +34,16 @@ const fakeProvider =
     return Promise.reject(new Error(`unexpected request to ${url}`))
   }
 
+const passOf = (body: string): { code: string; origin: string; back: string } => {
+  const [, code = ''] = (/data-pass="([^"]+)"/.exec(body)?.[1] ?? '').split('.')
+
+  return {
+    code,
+    origin: /data-origin="([^"]*)"/.exec(body)?.[1] ?? '',
+    back: /data-return="([^"]*)"/.exec(body)?.[1] ?? '',
+  }
+}
+
 const withProvider = async () => {
   const seen: { token?: URLSearchParams } = {}
   const made = testApp({ fetch: fakeProvider(seen) })
@@ -70,7 +80,7 @@ describe('signing in', () => {
       method: 'POST',
       url: '/api/auth/tickets',
       headers: { origin: HOST },
-      payload: { site_id: 'blog' },
+      payload: { site_id: 'blog', return_url: `${HOST}/post-1?x=1#comments` },
     })
     expect(ticketed.statusCode).toBe(201)
     const { ticket, state } = ticketed.json<{ ticket: string; state: string }>()
@@ -83,7 +93,7 @@ describe('signing in', () => {
       method: 'POST',
       url: '/api/auth/claim',
       headers: { origin: HOST },
-      payload: { ticket },
+      payload: { ticket, code: 'a-code-nobody-was-given' },
     })
     expect(waiting.statusCode).toBe(202)
 
@@ -100,19 +110,31 @@ describe('signing in', () => {
     expect(seen.token?.get('code')).toBe('the-code')
     expect(seen.token?.get('code_verifier')).toBeTruthy()
 
+    const pass = passOf(back.body)
+    expect(pass.origin).toBe(HOST)
+    expect(pass.back).toBe(`${HOST}/post-1?x=1`)
+
     const elsewhere = await app.inject({
       method: 'POST',
       url: '/api/auth/claim',
       headers: { origin: 'https://elsewhere.example' },
-      payload: { ticket },
+      payload: { ticket, code: pass.code },
     })
     expect(elsewhere.statusCode).toBe(404)
+
+    const guessed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/claim',
+      headers: { origin: HOST },
+      payload: { ticket, code: 'a-code-nobody-was-given' },
+    })
+    expect(guessed.statusCode).toBe(403)
 
     const claimed = await app.inject({
       method: 'POST',
       url: '/api/auth/claim',
       headers: { origin: HOST },
-      payload: { ticket },
+      payload: { ticket, code: pass.code },
     })
     const session = claimed.json<Session>()
     expect(session.me).toMatchObject({ name: 'Anna Berg', role: 'user' })
@@ -121,7 +143,7 @@ describe('signing in', () => {
       method: 'POST',
       url: '/api/auth/claim',
       headers: { origin: HOST },
-      payload: { ticket },
+      payload: { ticket, code: pass.code },
     })
     expect(again.statusCode).toBe(404)
 
@@ -134,6 +156,32 @@ describe('signing in', () => {
 
     const replayed = await app.inject({ url: `/auth/home/callback?state=${state}&code=the-code` })
     expect(replayed.statusCode).toBe(400)
+  })
+
+  test('a ticket alone is not enough: the code only reaches the page the sign-in was for', async () => {
+    const { app } = await withProvider()
+    const lure = await app.inject({
+      method: 'POST',
+      url: '/api/auth/tickets',
+      payload: { return_url: 'https://elsewhere.example/catch' },
+    })
+    const { ticket, state } = lure.json<{ ticket: string; state: string }>()
+
+    await app.inject({ url: `/auth/start/home?state=${state}` })
+    const back = await app.inject({ url: `/auth/home/callback?state=${state}&code=c` })
+    const pass = passOf(back.body)
+    expect(pass.origin).toBe(OWN)
+    expect(pass.back).toBe('')
+
+    const withoutCode = await app.inject({ method: 'POST', url: '/api/auth/claim', payload: { ticket } })
+    expect(withoutCode.statusCode).toBe(400)
+
+    const guessed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/claim',
+      payload: { ticket, code: 'x'.repeat(43) },
+    })
+    expect(guessed.statusCode).toBe(403)
   })
 
   test('refuses to start for a page the site does not list', async () => {
@@ -155,10 +203,14 @@ describe('signing in', () => {
         await app.inject({ method: 'POST', url: '/api/auth/tickets', payload: { setup_token } })
       ).json<{ ticket: string; state: string }>()
       await app.inject({ url: `/auth/start/home?state=${state}` })
-      await app.inject({ url: `/auth/home/callback?state=${state}&code=c` })
+      const back = await app.inject({ url: `/auth/home/callback?state=${state}&code=c` })
 
       return (
-        await app.inject({ method: 'POST', url: '/api/auth/claim', payload: { ticket } })
+        await app.inject({
+          method: 'POST',
+          url: '/api/auth/claim',
+          payload: { ticket, code: passOf(back.body).code },
+        })
       ).json<Session>()
     }
 
@@ -207,7 +259,11 @@ describe('signing in', () => {
     })
     expect(done.body).toContain('You are signed in')
 
-    const claimed = await on.app.inject({ method: 'POST', url: '/api/auth/claim', payload: { ticket } })
+    const claimed = await on.app.inject({
+      method: 'POST',
+      url: '/api/auth/claim',
+      payload: { ticket, code: passOf(done.body).code },
+    })
     expect(claimed.json<Session>().me.name).toBe('Tester')
   })
 })

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks'
 import type { Routed, Shared } from './shared.ts'
 
 import { dropToken, makeApi } from './api.ts'
+import { relayPass } from './auth.ts'
 import './app.css'
 import { Comment } from './pages/comment.tsx'
 import { Comments } from './pages/comments.tsx'
@@ -17,6 +18,8 @@ import { Setup } from './pages/setup.tsx'
 import { SignIn } from './pages/signin.tsx'
 import { Sites } from './pages/sites.tsx'
 import { Lone, Problem } from './parts.tsx'
+
+relayPass()
 
 const plain = makeApi()
 

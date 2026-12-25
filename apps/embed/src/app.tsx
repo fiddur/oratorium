@@ -12,9 +12,19 @@ import { History } from './history.tsx'
 import { Avatar } from './parts.tsx'
 import { fullTime, relativeTime } from './time.ts'
 
-const POLL_MS = 1200
+const WATCH_MS = 800
 
-const GIVE_UP_MS = 5 * 60_000
+const SETTLE_MS = 2500
+
+interface Ticket {
+  ticket: string
+  state: string
+}
+
+const passOf = (data: unknown): string | undefined =>
+  typeof data === 'object' && data !== null && 'oratorium' in data && typeof data.oratorium === 'string'
+    ? data.oratorium
+    : undefined
 
 const Stamp = ({ comment }: { comment: Comment }) => {
   const { lang } = useShared()
@@ -205,9 +215,10 @@ export const App = ({ api, page, t, lang, root }: Props) => {
   const [failure, setFailure] = useState<string | undefined>()
   const [signing, setSigning] = useState<Shared['signing']>('idle')
   const [history, setHistory] = useState<Comment | undefined>()
-  const attempt = useRef(0)
+  const waiting = useRef<Ticket | undefined>(undefined)
 
   const reload = useCallback(async (): Promise<void> => {
+    const used = api.token()
     const answered = await api.call<Thread>(
       `/api/sites/${encodeURIComponent(page.site)}/thread?page=${encodeURIComponent(page.key)}`,
     )
@@ -216,7 +227,7 @@ export const App = ({ api, page, t, lang, root }: Props) => {
 
       return
     }
-    if (answered.data.me === null) api.setToken(null)
+    if (answered.data.me === null && used !== null && api.token() === used) api.setToken(null)
 
     setFailure(undefined)
     setThread(answered.data)
@@ -231,6 +242,52 @@ export const App = ({ api, page, t, lang, root }: Props) => {
     })
   }, [reload, root])
 
+  const finish = useCallback(
+    async (pass: string): Promise<void> => {
+      const [state, code] = pass.split('.')
+      const held = waiting.current
+      if (held === undefined || held.state !== state) return
+
+      waiting.current = undefined
+      const claimed = await api.call<Session | { pending: true }>('/api/auth/claim', {
+        method: 'POST',
+        json: { ticket: held.ticket, code },
+      })
+      if ('data' in claimed && 'token' in claimed.data) {
+        api.setToken(claimed.data.token)
+        setSigning('idle')
+        await reload()
+      } else {
+        setSigning('failed')
+      }
+    },
+    [api, reload],
+  )
+
+  useEffect(() => {
+    const home = new URL(api.server).origin
+    const onMessage = (event: MessageEvent<unknown>): void => {
+      const pass = event.origin === home ? passOf(event.data) : undefined
+      if (pass !== undefined) void finish(pass)
+    }
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === `${api.key}:pass` && event.newValue !== null) {
+        localStorage.removeItem(event.key)
+        void finish(event.newValue)
+      } else if (event.key === api.key) {
+        void reload()
+      }
+    }
+
+    addEventListener('message', onMessage)
+    addEventListener('storage', onStorage)
+
+    return () => {
+      removeEventListener('message', onMessage)
+      removeEventListener('storage', onStorage)
+    }
+  }, [api, finish, reload])
+
   const signIn = (provider: string): void => {
     const popup = window.open('', 'oratorium-login', 'popup,width=460,height=640')
     if (popup === null) {
@@ -239,33 +296,11 @@ export const App = ({ api, page, t, lang, root }: Props) => {
       return
     }
 
-    attempt.current += 1
-    const mine = attempt.current
-    const started = Date.now()
     setSigning('waiting')
-
-    const claim = async (ticket: string): Promise<void> => {
-      if (mine !== attempt.current) return
-
-      const claimed = await api.call<Session | { pending: true }>('/api/auth/claim', {
-        method: 'POST',
-        json: { ticket },
-      })
-      if ('data' in claimed && 'token' in claimed.data) {
-        api.setToken(claimed.data.token)
-        setSigning('idle')
-        await reload()
-      } else if ('error' in claimed || Date.now() - started > GIVE_UP_MS) {
-        setSigning('failed')
-      } else {
-        setTimeout(() => void claim(ticket), POLL_MS)
-      }
-    }
-
     void api
-      .call<{ ticket: string; state: string }>('/api/auth/tickets', {
+      .call<Ticket>('/api/auth/tickets', {
         method: 'POST',
-        json: { site_id: page.site },
+        json: { site_id: page.site, return_url: location.href.split('#')[0] },
       })
       .then((ticketed) => {
         if ('error' in ticketed) {
@@ -275,8 +310,15 @@ export const App = ({ api, page, t, lang, root }: Props) => {
           return
         }
 
+        waiting.current = ticketed.data
         popup.location.href = `${api.server}/auth/start/${encodeURIComponent(provider)}?state=${encodeURIComponent(ticketed.data.state)}`
-        setTimeout(() => void claim(ticketed.data.ticket), POLL_MS)
+
+        const watch = setInterval(() => {
+          if (!popup.closed) return
+
+          clearInterval(watch)
+          setTimeout(() => setSigning((now) => (now === 'waiting' ? 'idle' : now)), SETTLE_MS)
+        }, WATCH_MS)
       })
   }
 

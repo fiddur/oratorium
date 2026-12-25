@@ -14,6 +14,9 @@ import { listSites } from './services/sites.ts'
 
 const read = (file: string): string | undefined => (existsSync(file) ? readFileSync(file, 'utf8') : undefined)
 
+const ADMIN_POLICY =
+  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
 export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = {}) => {
   const { config } = deps
   const app = Fastify({ logger, trustProxy: true, bodyLimit: 200_000 })
@@ -91,10 +94,11 @@ export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = 
   app.get('/admin', (_request, reply) => reply.redirect('/admin/'))
   app.get('/admin/*', (_request, reply) => {
     const shell = read(path.join(config.admin_dist, 'index.html'))
+    const guarded = reply.header('x-frame-options', 'DENY').header('content-security-policy', ADMIN_POLICY)
 
     return shell === undefined
-      ? reply.code(503).type('text/plain').send('The admin pages have not been built. Run pnpm build.')
-      : reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(shell)
+      ? guarded.code(503).type('text/plain').send('The admin pages have not been built. Run pnpm build.')
+      : guarded.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(shell)
   })
 
   if (config.dev_login) {

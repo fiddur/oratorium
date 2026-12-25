@@ -76,5 +76,21 @@ const boot = (script: HTMLScriptElement): void => {
   } else console.warn(`Oratorium: found no element matching ${selector} to put the comments in.`)
 }
 
+const relay = (server: string): void => {
+  const pass = /^#oratorium-pass=([\w.-]+)$/.exec(location.hash)?.[1]
+  if (pass === undefined) return
+
+  history.replaceState(null, '', location.pathname + location.search)
+  try {
+    localStorage.setItem(`oratorium:${server}:pass`, pass)
+  } catch {
+    return
+  }
+  window.close()
+}
+
 const current = document.currentScript
-if (current instanceof HTMLScriptElement) boot(current)
+if (current instanceof HTMLScriptElement) {
+  relay(new URL(current.src).origin)
+  boot(current)
+}

@@ -3,7 +3,8 @@
   "compilerOptions": {
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "types": []
+    "types": [],
+    "lib": ["ES2024", "DOM"]
   },
   "include": ["src"]
 }

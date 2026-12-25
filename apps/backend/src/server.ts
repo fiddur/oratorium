@@ -6,6 +6,7 @@ import { createDb } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { createMailer } from './mail.ts'
 import { adminExists } from './services/accounts.ts'
+import { isPublicHost } from './services/net.ts'
 
 const config = readConfig(process.env)
 const handle = createDb({ url: path.join(config.data_dir, 'oratorium.sqlite') })
@@ -17,6 +18,7 @@ const app = buildApp(
     config,
     now: () => new Date(),
     fetch,
+    public_host: isPublicHost,
     send_mail: createMailer(config),
     warn: (message) => app.log.warn(message),
   },

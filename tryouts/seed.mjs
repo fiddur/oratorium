@@ -21,13 +21,14 @@ const call = async (path, { method = 'GET', token, body, headers = {} } = {}) =>
 const signIn = async (name, setup_token) => {
   const { ticket, state } = await call('/api/auth/tickets', { method: 'POST', body: { setup_token } })
   await call(`/auth/start/dev?state=${encodeURIComponent(state)}`)
-  await fetch(`${base}/auth/dev`, {
+  const done = await fetch(`${base}/auth/dev`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ state, name }),
   })
+  const code = /data-pass="[^".]+\.([^"]+)"/.exec(await done.text())?.[1]
 
-  return call('/api/auth/claim', { method: 'POST', body: { ticket } })
+  return call('/api/auth/claim', { method: 'POST', body: { ticket, code } })
 }
 
 const setup = { 'x-setup-token': setupToken }

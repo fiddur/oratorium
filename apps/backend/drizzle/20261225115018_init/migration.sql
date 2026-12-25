@@ -63,7 +63,9 @@ CREATE TABLE `login` (
 	`origin` text NOT NULL,
 	`site_id` text,
 	`setup` integer NOT NULL,
-	`session_token` text,
+	`return_url` text,
+	`account_id` text,
+	`code_hash` text,
 	`created_at` text NOT NULL
 );
 --> statement-breakpoint

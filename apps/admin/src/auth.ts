@@ -1,8 +1,12 @@
 import type { Session } from '@oratorium/shared'
 
-const POLL_MS = 1200
+const WATCH_MS = 800
 
-const PATIENCE_MS = 5 * 60_000
+const SETTLE_MS = 2500
+
+const PATIENCE_MS = 15 * 60_000
+
+const PASS_KEY = 'oratorium-admin-pass'
 
 export type SignInFailure = 'popup' | 'refused' | 'closed' | 'expired'
 
@@ -28,6 +32,7 @@ const postJson = (path: string, body: unknown): Promise<Response | undefined> =>
 const ticketFor = async (setup_token: string | undefined): Promise<Ticket | undefined> => {
   const response = await postJson('/api/auth/tickets', {
     site_id: null,
+    return_url: location.href.split('#')[0],
     ...(setup_token === undefined ? {} : { setup_token }),
   })
   if (response?.ok !== true) return undefined
@@ -37,56 +42,84 @@ const ticketFor = async (setup_token: string | undefined): Promise<Ticket | unde
   return answered
 }
 
-const claim = async (ticket: string): Promise<Session | 'waiting' | 'gone'> => {
-  const response = await postJson('/api/auth/claim', { ticket })
-  if (response === undefined || response.status === 202) return 'waiting'
-  if (response.status !== 200) return 'gone'
+const claim = async (ticket: string, code: string): Promise<SignInResult> => {
+  const response = await postJson('/api/auth/claim', { ticket, code })
+  if (response?.status !== 200) return { failed: 'expired' }
 
   const session: Session = await response.json()
 
-  return session
+  return { session }
 }
 
-const pause = (ms: number): Promise<void> =>
+const passOf = (data: unknown): string | undefined =>
+  typeof data === 'object' && data !== null && 'oratorium' in data && typeof data.oratorium === 'string'
+    ? data.oratorium
+    : undefined
+
+export const relayPass = (): void => {
+  const pass = /^#oratorium-pass=([\w.-]+)$/.exec(location.hash)?.[1]
+  if (pass === undefined) return
+
+  history.replaceState(null, '', location.pathname + location.search)
+  localStorage.setItem(PASS_KEY, pass)
+  window.close()
+}
+
+const passFor = (state: string, popup: Window): Promise<{ code: string } | { failed: SignInFailure }> =>
   new Promise((resolve) => {
-    setTimeout(resolve, ms)
+    const settle = (answer: { code: string } | { failed: SignInFailure }): void => {
+      removeEventListener('message', onMessage)
+      removeEventListener('storage', onStorage)
+      clearInterval(watch)
+      clearTimeout(patience)
+      resolve(answer)
+    }
+    const take = (pass: string | undefined): void => {
+      const [given, code] = pass?.split('.') ?? []
+      if (given === state && code !== undefined) settle({ code })
+    }
+    const onMessage = (event: MessageEvent<unknown>): void => {
+      if (event.origin === location.origin) take(passOf(event.data))
+    }
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== PASS_KEY || event.newValue === null) return
+
+      localStorage.removeItem(PASS_KEY)
+      take(event.newValue)
+    }
+    const watch = setInterval(() => {
+      if (!popup.closed) return
+
+      clearInterval(watch)
+      setTimeout(() => settle({ failed: 'closed' }), SETTLE_MS)
+    }, WATCH_MS)
+    const patience = setTimeout(() => settle({ failed: 'expired' }), PATIENCE_MS)
+
+    addEventListener('message', onMessage)
+    addEventListener('storage', onStorage)
   })
 
-const waitFor = async (ticket: string, popup: Window, until: number): Promise<SignInResult> => {
-  if (Date.now() > until) return { failed: 'expired' }
-
-  await pause(POLL_MS)
-
-  const closed = popup.closed
-  const answer = await claim(ticket)
-  if (answer === 'gone') return { failed: 'expired' }
-  if (answer === 'waiting') return closed ? { failed: 'closed' } : waitFor(ticket, popup, until)
-
-  return { session: answer }
-}
-
-export const signIn = ({ provider_id, setup_token }: SignInOptions = {}): Promise<SignInResult> => {
+export const signIn = async ({ provider_id, setup_token }: SignInOptions = {}): Promise<SignInResult> => {
   const popup = window.open('', 'oratorium-login', 'popup,width=460,height=640')
-  if (popup === null) return Promise.resolve({ failed: 'popup' })
+  if (popup === null) return { failed: 'popup' }
 
-  const run = async (): Promise<SignInResult> => {
-    const made = await ticketFor(setup_token)
-    if (made === undefined) return { failed: 'refused' }
+  const made = await ticketFor(setup_token)
+  if (made === undefined) {
+    popup.close()
 
-    const state = encodeURIComponent(made.state)
-    popup.location.href =
-      provider_id === undefined
-        ? `/auth/login?state=${state}`
-        : `/auth/start/${encodeURIComponent(provider_id)}?state=${state}`
-
-    return waitFor(made.ticket, popup, Date.now() + PATIENCE_MS)
+    return { failed: 'refused' }
   }
 
-  return run().then((result) => {
-    if (!popup.closed) popup.close()
+  const state = encodeURIComponent(made.state)
+  popup.location.href =
+    provider_id === undefined
+      ? `/auth/login?state=${state}`
+      : `/auth/start/${encodeURIComponent(provider_id)}?state=${state}`
 
-    return result
-  })
+  const answer = await passFor(made.state, popup)
+  if (!popup.closed) popup.close()
+
+  return 'failed' in answer ? answer : claim(made.ticket, answer.code)
 }
 
 const FAILURES: Record<SignInFailure, string> = {

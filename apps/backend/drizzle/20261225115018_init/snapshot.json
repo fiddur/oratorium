@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "20676795-c582-4125-a3e4-8182b16506e6",
+  "id": "4132e856-ef27-4932-9b2a-a30c388f2ea4",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -474,7 +474,27 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
-      "name": "session_token",
+      "name": "return_url",
+      "entityType": "columns",
+      "table": "login"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "account_id",
+      "entityType": "columns",
+      "table": "login"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "code_hash",
       "entityType": "columns",
       "table": "login"
     },

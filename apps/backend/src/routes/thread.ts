@@ -24,6 +24,7 @@ import {
   removeComment,
   setStatus,
   threadOf,
+  versionOf,
   versionsOf,
 } from '../services/comments.ts'
 import { avatarFile, imageFile, MAX_UPLOAD_BYTES, storeImage } from '../services/images.ts'
@@ -38,6 +39,8 @@ const STATUS: Record<WriteError, number> = {
   parent: 400,
   missing: 404,
   forbidden: 403,
+  page: 400,
+  full: 409,
 }
 
 const statusSchema = z.object({ status: z.enum(commentStatuses).exclude(['pending']) })
@@ -101,8 +104,12 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     if (input === undefined) return fail(reply, 400, 'invalid')
 
     const saved = editComment(deps, context, viewer, input.markdown)
+    if ('error' in saved) return fail(reply, STATUS[saved.error], saved.error)
+    if (saved.status === 'pending' && context.comment.status === 'visible') {
+      void notifyOwners(deps, context.site, context.page.id, saved)
+    }
 
-    return 'error' in saved ? fail(reply, STATUS[saved.error], saved.error) : reply.send(saved)
+    return reply.send(saved)
   })
 
   app.delete<{ Params: { id: string } }>('/api/comments/:id', (request, reply) => {
@@ -120,10 +127,27 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
 
   app.get<{ Params: { id: string } }>('/api/comments/:id/versions', (request, reply) => {
     const context = contextOf(db, request.params.id)
+    if (context !== undefined && !originOk(request, deps, context.site)) return fail(reply, 403, 'origin')
+
     const versions = context === undefined ? undefined : versionsOf(deps, context, viewerOf(request, deps))
 
     return versions === undefined ? fail(reply, 404, 'not_found') : reply.send(versions)
   })
+
+  app.get<{ Params: { id: string; version: string } }>(
+    '/api/comments/:id/versions/:version',
+    (request, reply) => {
+      const context = contextOf(db, request.params.id)
+      if (context !== undefined && !originOk(request, deps, context.site)) return fail(reply, 403, 'origin')
+
+      const found =
+        context === undefined
+          ? undefined
+          : versionOf(deps, context, viewerOf(request, deps), request.params.version)
+
+      return found === undefined ? fail(reply, 404, 'not_found') : reply.send(found)
+    },
+  )
 
   app.post<{ Params: { id: string } }>('/api/comments/:id/status', (request, reply) => {
     const viewer = viewerOf(request, deps)

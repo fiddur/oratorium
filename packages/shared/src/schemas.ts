@@ -12,7 +12,7 @@ const markdownSchema = z.string().trim().min(1).max(MARKDOWN_MAX)
 const originSchema = z
   .url({ protocol: /^https?$/ })
   .max(300)
-  .transform((value) => (/^https?:\/\/[^/?#@]+/i.exec(value)?.[0] ?? value).toLowerCase())
+  .transform((value) => new URL(value).origin)
 
 export const commentInputSchema = z.object({
   page_key: z.string().trim().min(1).max(400),
@@ -33,9 +33,16 @@ export const profileInputSchema = z.object({ display_name: z.string().trim().min
 export const loginStartSchema = z.object({
   site_id: slugSchema.nullable().default(null),
   setup_token: z.string().max(200).optional(),
+  return_url: z
+    .url({ protocol: /^https?$/ })
+    .max(2000)
+    .optional(),
 })
 
-export const loginClaimSchema = z.object({ ticket: z.string().min(20).max(200) })
+export const loginClaimSchema = z.object({
+  ticket: z.string().min(20).max(200),
+  code: z.string().min(20).max(200),
+})
 
 export const siteInputSchema = z.object({
   id: slugSchema,

@@ -42,7 +42,7 @@ export const signedOf = (request: FastifyRequest, deps: Deps): Signed | undefine
 export const viewerOf = (request: FastifyRequest, deps: Deps): Account | undefined =>
   signedOf(request, deps)?.account
 
-const sameText = (a: string, b: string): boolean =>
+export const sameText = (a: string, b: string): boolean =>
   timingSafeEqual(Buffer.from(digestOf(a), 'hex'), Buffer.from(digestOf(b), 'hex'))
 
 export const setupTokenOk = (deps: Deps, offered: string | undefined): boolean =>
@@ -56,7 +56,14 @@ export const adminOf = (request: FastifyRequest, deps: Deps): Account | 'setup' 
 }
 
 export const originOk = (request: FastifyRequest, deps: Deps, row: Pick<SiteRow, 'origins'>): boolean => {
-  const origin = request.headers.origin
+  const allowed = (origin: string | undefined): boolean =>
+    origin === undefined || origin === deps.config.origin || row.origins.includes(origin)
 
-  return origin === undefined || origin === deps.config.origin || row.origins.includes(origin)
+  return allowed(request.headers.origin) && allowed(signedOf(request, deps)?.origin)
+}
+
+export const homeViewerOf = (request: FastifyRequest, deps: Deps): Account | undefined => {
+  const signed = signedOf(request, deps)
+
+  return signed?.origin === deps.config.origin ? signed.account : undefined
 }

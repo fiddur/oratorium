@@ -1,4 +1,4 @@
-import type { Comment, Version } from '@oratorium/shared'
+import type { Comment, Version, VersionInfo } from '@oratorium/shared'
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 
@@ -7,23 +7,33 @@ import { fullTime } from './time.ts'
 
 export const History = ({ comment, onClose }: { comment: Comment; onClose: () => void }) => {
   const { api, t, lang } = useShared()
-  const [versions, setVersions] = useState<Version[]>([])
+  const [versions, setVersions] = useState<VersionInfo[]>([])
   const [chosen, setChosen] = useState(0)
+  const [loaded, setLoaded] = useState<Record<string, Version>>({})
   const [changes, setChanges] = useState(true)
   const dialog = useRef<HTMLDialogElement>(null)
+  const wanted = versions[chosen]?.id
 
   useEffect(() => {
     dialog.current?.showModal()
-    void api.call<Version[]>(`/api/comments/${comment.id}/versions`).then((answered) => {
+    void api.call<VersionInfo[]>(`/api/comments/${comment.id}/versions`).then((answered) => {
       if ('error' in answered) return
       setVersions(answered.data)
       setChosen(answered.data.length - 1)
     })
   }, [api, comment.id])
 
+  useEffect(() => {
+    if (wanted === undefined) return
+
+    void api.call<Version>(`/api/comments/${comment.id}/versions/${wanted}`).then((answered) => {
+      if ('data' in answered) setLoaded((known) => ({ ...known, [wanted]: answered.data }))
+    })
+  }, [api, comment.id, wanted])
+
   const labelOf = (index: number): string =>
     index === versions.length - 1 ? t.current : index === 0 ? t.original : t.version(index + 1)
-  const shown = versions[chosen]
+  const shown = wanted === undefined ? undefined : loaded[wanted]
 
   return (
     <dialog

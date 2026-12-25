@@ -13,8 +13,10 @@ type Needs = Pick<Deps, 'db' | 'config'>
 
 const LIMIT = 200
 
-export const moderatedSites = ({ db }: Pick<Deps, 'db'>, viewer: Account): { id: string; name: string }[] =>
-  viewer.role === 'admin'
+export const moderatedSites = ({ db }: Pick<Deps, 'db'>, viewer: Account): { id: string; name: string }[] => {
+  if (viewer.blocked_at !== null) return []
+
+  return viewer.role === 'admin'
     ? db.select({ id: site.id, name: site.name }).from(site).orderBy(site.name).all()
     : db
         .select({ id: site.id, name: site.name })
@@ -23,6 +25,7 @@ export const moderatedSites = ({ db }: Pick<Deps, 'db'>, viewer: Account): { id:
         .where(eq(siteOwner.account_id, viewer.id))
         .orderBy(site.name)
         .all()
+}
 
 export interface Filter {
   site_id?: string | undefined

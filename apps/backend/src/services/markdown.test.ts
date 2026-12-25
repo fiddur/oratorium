@@ -64,6 +64,20 @@ describe('sanitiseSvg', () => {
     expect(clean).not.toMatch(/script|onload|onclick|javascript|tracker|foreignObject|<a /i)
   })
 
+  test('drops styling that points outside the drawing but keeps the rest', () => {
+    const clean = sanitiseSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"/></defs>' +
+        '<rect width="4" height="4" style="fill:url(https://evil.example/x)"/>' +
+        '<rect width="3" height="3" fill="url( \'//evil.example/y\' )"/>' +
+        '<rect width="2" height="2" filter="url(https://evil.example/z#f)"/>' +
+        '<rect width="1" height="1" fill="url(#g)" style="stroke:#333"/></svg>',
+    )
+
+    expect(clean).not.toContain('evil.example')
+    expect(clean).toContain('fill="url(#g)"')
+    expect(clean).toContain('stroke:#333')
+  })
+
   test('refuses what is not a drawing', () => {
     expect(sanitiseSvg('<p>hello</p>')).toBeUndefined()
     expect(sanitiseSvg('<svg><script>alert(1)</script></svg>')).toBeUndefined()

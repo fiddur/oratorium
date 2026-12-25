@@ -2,10 +2,12 @@ import { newPurifier, purifyWindow } from './purify.ts'
 
 const purifier = newPurifier()
 
+const OUTSIDE = /url\s*\(\s*["']?\s*[^#"'\s)]|\\|@import|expression/i
+
 purifier.addHook('afterSanitizeAttributes', (node) => {
-  for (const name of ['href', 'xlink:href']) {
-    const value = node.getAttribute(name)
-    if (value !== null && !value.trim().startsWith('#')) node.removeAttribute(name)
+  for (const { name, value } of Array.from(node.attributes)) {
+    const link = name === 'href' || name === 'xlink:href'
+    if (link ? !value.trim().startsWith('#') : OUTSIDE.test(value)) node.removeAttribute(name)
   }
 })
 

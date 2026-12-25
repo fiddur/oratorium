@@ -70,7 +70,9 @@ export const login = sqliteTable('login', {
   origin: text('origin').notNull(),
   site_id: text('site_id'),
   setup: integer('setup', { mode: 'boolean' }).notNull(),
-  session_token: text('session_token'),
+  return_url: text('return_url'),
+  account_id: text('account_id'),
+  code_hash: text('code_hash'),
   created_at: text('created_at').notNull(),
 })
 

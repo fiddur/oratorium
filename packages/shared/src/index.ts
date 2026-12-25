@@ -60,9 +60,12 @@ export interface DiffPart {
   text: string
 }
 
-export interface Version {
+export interface VersionInfo {
   id: string
   created_at: string
+}
+
+export interface Version extends VersionInfo {
   html: string
   diff: DiffPart[]
 }

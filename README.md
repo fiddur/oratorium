@@ -6,8 +6,10 @@ Facebook, your own single sign-on) and write in markdown with a live preview and
 
 - One container, one SQLite file, one script tag on the page.
 - Sign-in through OpenID Connect or Facebook Login. One button per provider you switch on.
-- Replies one level deep. Every edit is kept, and readers can open the earlier versions.
-- Per site: publish right away, hold a person's first comment, or hold everything.
+- Replies one level deep. Every edit is kept (up to 30 per comment), and readers can open the earlier
+  versions.
+- Per site: publish right away, hold a person's first comment, or hold everything. Where everything is
+  held, an edit to an approved comment waits for approval again.
 - Site owners approve and hide comments on the page itself. The admin can block a person.
 - The script on the page is about 17 kB compressed and brings no trackers and no cookies.
 
@@ -96,9 +98,13 @@ Add providers under **Sign-in providers**. Google, Microsoft, GitLab, Keycloak, 
 else that speaks OpenID Connect work from their issuer address; Facebook has its own kind. Each provider
 needs the redirect address shown on its page registered on the provider's side.
 
-Signing in opens a small window on the comment server and hands the session back to the page that
-asked, so nothing depends on third-party cookies. A person's name and picture are shown with their
-comments. Their email address is only shown to the admin.
+Signing in opens a small window on the comment server, so nothing depends on third-party cookies. The
+page that asked holds one half of a secret and the window hands the other half back to that page only,
+so a sign-in link sent to someone else gives the sender nothing. A session only works for the site it
+was made on, and the queue and the admin pages only accept a sign-in made on the server's own pages.
+
+A person's name and picture are shown with their comments. Their email address is only shown to the
+admin.
 
 ## Who can do what
 

@@ -48,6 +48,7 @@ const Icon = ({ name }: { name: string }) => (
 const messageFor = (t: Strings, error: string, status: number): string => {
   if (error === 'rate') return t.error_rate
   if (error === 'blocked') return t.error_blocked
+  if (error === 'full') return t.error_full
   if (error === 'quota') return t.error_quota
   if (error === 'unsupported') return t.error_picture
   if (status === 401) return t.error_sign_in

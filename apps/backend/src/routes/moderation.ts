@@ -4,7 +4,7 @@ import { commentStatuses } from '@oratorium/shared'
 
 import type { Deps } from '../deps.ts'
 
-import { fail, textOf, viewerOf } from '../http.ts'
+import { fail, homeViewerOf, textOf } from '../http.ts'
 import { listForModeration } from '../services/moderation.ts'
 
 const statuses = [...commentStatuses, 'all'] as const
@@ -20,7 +20,7 @@ interface Query {
 
 export const registerModerationRoutes = (app: FastifyInstance, deps: Deps): void => {
   app.get<{ Querystring: Query }>('/api/moderation/comments', (request, reply) => {
-    const viewer = viewerOf(request, deps)
+    const viewer = homeViewerOf(request, deps)
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
 
     return reply.header('cache-control', 'no-store').send(
@@ -34,7 +34,7 @@ export const registerModerationRoutes = (app: FastifyInstance, deps: Deps): void
   })
 
   app.get<{ Params: { id: string } }>('/api/moderation/comments/:id', (request, reply) => {
-    const viewer = viewerOf(request, deps)
+    const viewer = homeViewerOf(request, deps)
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
 
     const found = listForModeration(deps, viewer, { id: request.params.id, status: 'all' }).comments[0]

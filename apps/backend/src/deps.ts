@@ -12,6 +12,7 @@ export interface Deps {
   config: Config
   now: () => Date
   fetch: typeof fetch
+  public_host: (hostname: string) => Promise<boolean>
   send_mail: ((mail: Mail) => Promise<void>) | undefined
   warn: (message: string) => void
 }

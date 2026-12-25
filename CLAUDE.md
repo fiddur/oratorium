@@ -18,3 +18,5 @@
   browser (needs Playwright); run it when a reader-facing flow changed.
   `tryouts/fediverse.cjs` does the same for signing in and posting with a fediverse account, against
   `tryouts/mastodon.mjs` (see the README).
+- `docs/handover.md` says where the work stands and how it is run; `docs/fediverse-notes.md` holds the
+  reasoning behind the fediverse step and what may come after it.

@@ -332,9 +332,16 @@ export interface Draft {
 
 export type Sent = Posted | 'refused' | undefined
 
-const sentOf = (answered: Answer | undefined): Sent => {
+const ownOf = (host: string, posted: Posted | undefined): Sent => {
+  if (posted === undefined) return undefined
+  if (!sameHost(host, posted.uri)) return 'refused'
+
+  return sameHost(host, posted.url) ? posted : { ...posted, url: posted.uri }
+}
+
+const sentOf = (host: string, answered: Answer | undefined): Sent => {
   if (answered === undefined) return undefined
-  if (answered.ok) return postedOf(answered.body)
+  if (answered.ok) return ownOf(host, postedOf(answered.body))
 
   return answered.status >= 400 && answered.status < 500 && answered.status !== 429 ? 'refused' : undefined
 }
@@ -347,6 +354,7 @@ export const postStatus = async (
   key: string,
 ): Promise<Sent> =>
   sentOf(
+    host,
     await call(deps, host, '/api/v1/statuses', {
       method: 'POST',
       token,
@@ -367,6 +375,7 @@ export const editStatus = async (
   status: string,
 ): Promise<Sent> =>
   sentOf(
+    host,
     await call(deps, host, `/api/v1/statuses/${encodeURIComponent(id)}`, {
       method: 'PUT',
       token,
@@ -413,6 +422,7 @@ const replyOf = (found: Record<string, unknown>, home: string): Reply[] => {
   return [
     {
       ...posted,
+      url: hostOf(posted.url) === hostOf(posted.uri) ? posted.url : posted.uri,
       content: warning === null ? content : `<p>${warning.replaceAll('<', '&lt;')}</p>${content}`,
       created_at: new Date(created).toISOString(),
       edited_at: stampOf(found.edited_at),

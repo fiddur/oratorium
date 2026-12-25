@@ -145,9 +145,11 @@ Add a provider of the kind **Mastodon** and people can sign in with an account o
 speaks the Mastodon API. It needs no client id:
 the person types their server or their handle, and Oratorium introduces itself to that server the
 first time someone from there signs in. Someone who signed in another way can connect such an account
-from the widget, and disconnect it again; disconnecting hands the access back to their server. The
-account is connected only when the person who asked for it finishes the sign-in in the same browser, so
-a sign-in link passed to someone else connects nothing.
+from the widget, and disconnect it again; disconnecting hands the access back to their server. Before
+anything is connected, whoever signed in at the fediverse server is shown, on Oratorium's own page,
+which account is about to be connected to which person on which site, and has to agree. The same
+signed-in widget that asked then has to collect it. Disconnecting stops the posting; the account can
+still be used to sign in, and doing so connects it again.
 
 A person with a connected account gets a box under the comment field, ticked from the start: **Also
 post from @them@their.server**. With it ticked, the comment goes out as a post from their own account:
@@ -156,13 +158,15 @@ on a page is also a way to tell one's followers about that page.
 
 - A comment that is held goes out when it is approved. An edit changes the post, and deleting the
   comment deletes the post.
-- A reply on the page mentions the author of the comment it is under, and is threaded under that
-  comment's post when both are on the same server. Replies to a comment that was never posted stay on
+- A reply on the page mentions the author of the top comment it sits under, and is threaded under that
+  comment's post when both are on the same server. This is also so when it answers another reply
+  there. Replies to a comment that was never posted stay on
   the page.
 - Posting is tried three times within twenty seconds and then given up; the comment stays on the page
   and the person is not told. A post cut short by a restart is sent within the hour after.
 - After disconnecting, posts already made stay where they are: a later edit or deletion of the comment
-  no longer reaches them. Signing in with the same fediverse account connects it again.
+  no longer reaches them.
+- A post deleted on the fediverse is not posted again; its comment stays on the page.
 - Replies made on the fediverse to such a post show under the comment, with the author's name linking
   to their profile. They follow the site's rule for holding comments, their edits become versions, and
   they disappear when deleted there. Only public and unlisted replies are read; pictures are not
@@ -173,6 +177,10 @@ on a page is also a way to tell one's followers about that page.
   tried again after ten minutes, an hour and then daily.
 - At most 200 replies are kept under one post and 500 a day are taken from one server. When a post is
   deleted on the fediverse the comment stays, but its replies there are no longer followed.
+
+The widget runs inside the pages of the sites you add, and a signed-in person's session is kept in
+that page. A site's own scripts can therefore comment as the people signed in there, and with a
+connected account that includes posting from it. Add only sites whose pages you trust.
 
 Oratorium asks for two permissions: to see the profile, and to post (`profile` or `read:accounts`, and
 `write:statuses`). It never reads timelines, follows or messages. The access token stays on the server

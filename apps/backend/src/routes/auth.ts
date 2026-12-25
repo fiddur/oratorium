@@ -12,7 +12,7 @@ import type { ProviderRow } from '../services/providers.ts'
 import { countOf } from '../db/count.ts'
 import { login } from '../db/schema.ts'
 import { bodyOf, fail, sameText, setupTokenOk, textOf, viewerOf } from '../http.ts'
-import { devPage, donePage, failedPage, loginPage, onwardPage, serverPage } from '../pages.ts'
+import { confirmPage, devPage, donePage, failedPage, loginPage, onwardPage, serverPage } from '../pages.ts'
 import {
   accountOf,
   adminExists,
@@ -26,7 +26,7 @@ import {
 import { appFor, appOf, saveLink } from '../services/fediverse.ts'
 import { authorizeUrl, fetchProfile } from '../services/idp.ts'
 import { storeAvatar } from '../services/images.ts'
-import { authorizeAt, handleAt, placeOf, serverOf, tokenFor, whoAmI } from '../services/mastodon.ts'
+import { authorizeAt, handleAt, placeOf, revoke, serverOf, tokenFor, whoAmI } from '../services/mastodon.ts'
 import { addressKey, createPace } from '../services/pace.ts'
 import { publicProviders, redirectUri, usableProvider } from '../services/providers.ts'
 import { siteOf } from '../services/sites.ts'
@@ -41,6 +41,8 @@ const STARTS_A_MINUTE = 60
 const TRIES_A_SIGN_IN = 8
 
 const NEW_SERVERS_AN_HOUR = 5
+
+const LOOKUPS_AN_HOUR = 30
 
 const ALL_NEW_SERVERS_AN_HOUR = 60
 
@@ -63,7 +65,24 @@ const DONE_SCRIPT = `(function () {
 
 type LoginRow = typeof login.$inferSelect
 
-type Linked = (accountId: string) => void
+interface Link {
+  label: string
+  save: (accountId: string) => void
+  drop: () => void
+}
+
+interface Linked extends Link {
+  subject: string
+}
+
+interface Holding {
+  linked: Linked
+  nonce_hash: string
+  at: number
+  agreed: boolean
+}
+
+const REFUSALS = { sign_in: 401, expired: 410, taken: 409 } as const
 
 const challengeOf = (verifier: string): string => createHash('sha256').update(verifier).digest('base64url')
 
@@ -73,7 +92,8 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
   const mayTry = createPace(TRIES_A_SIGN_IN, LIFETIME_MS)
   const mayAddServer = createPace(NEW_SERVERS_AN_HOUR, HOUR_MS)
   const mayAddAnyServer = createPace(ALL_NEW_SERVERS_AN_HOUR, HOUR_MS)
-  const connecting = new Map<string, { subject: string; linked: Linked }>()
+  const mayLookUp = createPace(LOOKUPS_AN_HOUR, HOUR_MS)
+  const connecting = new Map<string, Holding>()
 
   const show = (reply: FastifyReply, status: number, body: string): FastifyReply =>
     reply
@@ -131,35 +151,55 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     )
   }
 
-  const hold = (
-    reply: FastifyReply,
-    row: LoginRow,
-    accountId: string,
-    subject: string,
-    linked: Linked,
-  ): FastifyReply => {
-    const owner = ownerOf(db, row.provider_id, subject)
-    if (owner !== undefined && owner !== accountId) return show(reply, 409, failedPage(TAKEN))
+  const letGo = (at: number): void => {
+    for (const [state, held] of connecting) {
+      if (held.at > at - LIFETIME_MS && connecting.size <= MAX_OPEN) continue
 
-    if (connecting.size >= MAX_OPEN) connecting.clear()
-    connecting.set(row.state, { subject, linked })
-
-    return handOver(reply, row, accountId)
+      connecting.delete(state)
+      held.linked.drop()
+    }
   }
 
-  const finish = (
-    reply: FastifyReply,
-    row: LoginRow,
-    profile: Profile,
-    linked: Linked = () => undefined,
-  ): FastifyReply => {
+  const hold = (reply: FastifyReply, row: LoginRow, accountId: string, linked: Linked): FastifyReply => {
+    const owner = ownerOf(db, row.provider_id, linked.subject)
+    const person = accountOf(db, accountId)
+    if (person === undefined || (owner !== undefined && owner !== accountId)) {
+      linked.drop()
+
+      return show(reply, 409, failedPage(TAKEN))
+    }
+
+    const at = now().getTime()
+    const { token: nonce, token_hash: nonce_hash } = mintToken()
+    letGo(at)
+    connecting.set(row.state, { linked, nonce_hash, at, agreed: false })
+
+    return show(
+      reply,
+      200,
+      confirmPage({
+        state: row.state,
+        nonce,
+        account: linked.label,
+        person: person.display_name,
+        host: new URL(row.origin).host,
+      }),
+    )
+  }
+
+  const finish = (reply: FastifyReply, row: LoginRow, profile: Profile, link?: Link): FastifyReply => {
     if (row.connect_account_id !== null) {
-      return hold(reply, row, row.connect_account_id, profile.subject, linked)
+      return hold(reply, row, row.connect_account_id, {
+        subject: profile.subject,
+        label: link?.label ?? profile.name ?? 'this account',
+        save: link?.save ?? (() => undefined),
+        drop: link?.drop ?? (() => undefined),
+      })
     }
 
     const account = signInWith(deps, row.provider_id, profile)
 
-    linked(account.id)
+    link?.save(account.id)
     if (row.setup && !adminExists(db)) makeAdmin(deps, account.id)
     if (profile.avatar_url !== null && account.avatar_at === null) {
       void storeAvatar(deps, account.id, profile.avatar_url)
@@ -168,16 +208,22 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     return handOver(reply, row, account.id)
   }
 
-  const connected = (request: FastifyRequest, row: LoginRow): 'sign_in' | 'taken' | undefined => {
+  const connected = (request: FastifyRequest, row: LoginRow): 'sign_in' | 'expired' | 'taken' | undefined => {
     if (row.connect_account_id === null) return undefined
 
     const held = connecting.get(row.state)
     connecting.delete(row.state)
-    if (viewerOf(request, deps)?.id !== row.connect_account_id) return 'sign_in'
-    if (held === undefined) return 'taken'
-    if (attach(deps, row.connect_account_id, row.provider_id, held.subject) === undefined) return 'taken'
+    if (held === undefined) return 'expired'
 
-    held.linked(row.connect_account_id)
+    const mine = held.agreed && viewerOf(request, deps)?.id === row.connect_account_id
+    const done = mine && attach(deps, row.connect_account_id, row.provider_id, held.linked.subject)
+    if (done === false || done === undefined) {
+      held.linked.drop()
+
+      return mine ? 'taken' : 'sign_in'
+    }
+
+    held.linked.save(row.connect_account_id)
 
     return undefined
   }
@@ -271,6 +317,10 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     const place = placeOf(deps, typed)
     if (place === undefined) return ask('That does not look like a server name. Try mastodon.social.')
 
+    if (place.user !== undefined && !mayLookUp(addressKey(request.ip), now().getTime())) {
+      return ask('Too many tries for now. Type only the server name, or try again in an hour.')
+    }
+
     const host = await serverOf(deps, place)
     const redirect_uri = redirectUri(deps, chosen.id)
     const at = now().getTime()
@@ -333,7 +383,11 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
         email: null,
         avatar_url: actor.avatar_url,
       },
-      (accountId) => saveLink(deps, accountId, registered, actor, token, handle),
+      {
+        label: `@${handle}`,
+        save: (accountId) => saveLink(deps, accountId, registered, actor, token, handle),
+        drop: () => void revoke(deps, registered.host, registered, token),
+      },
     )
   }
 
@@ -416,6 +470,36 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     },
   )
 
+  app.post<{ Body: { state?: string; nonce?: string; choice?: string } | undefined }>(
+    '/auth/connect',
+    (request, reply) => {
+      const row = pending(textOf(request.body?.state))
+      const held = row === undefined ? undefined : connecting.get(row.state)
+      const nonce = textOf(request.body?.nonce)
+      if (
+        row?.connect_account_id === null ||
+        row === undefined ||
+        held === undefined ||
+        nonce === undefined ||
+        !sameText(digestOf(nonce), held.nonce_hash)
+      ) {
+        return show(reply, 400, failedPage('This sign-in link has run out.'))
+      }
+
+      if (request.body?.choice === 'yes') {
+        held.agreed = true
+
+        return handOver(reply, row, row.connect_account_id)
+      }
+
+      connecting.delete(row.state)
+      held.linked.drop()
+      db.delete(login).where(eq(login.state, row.state)).run()
+
+      return show(reply, 200, failedPage('Nothing was connected.'))
+    },
+  )
+
   app.get<{ Querystring: { state?: string } }>('/auth/dev', (request, reply) => {
     const row = pending(textOf(request.query.state))
 
@@ -456,7 +540,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
 
     db.delete(login).where(eq(login.state, row.state)).run()
     const refused = connected(request, row)
-    if (refused !== undefined) return fail(reply, refused === 'taken' ? 409 : 401, refused)
+    if (refused !== undefined) return fail(reply, REFUSALS[refused], refused)
 
     const signed = accountOf(db, row.account_id)
     if (signed === undefined) return fail(reply, 404, 'not_found')

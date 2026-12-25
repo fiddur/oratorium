@@ -87,14 +87,22 @@ export const fediverseOf = (db: Database, accountId: string): Fediverse | null =
   return link === undefined ? null : { handle: link.handle, url: link.profile_url }
 }
 
+const handBack = async (deps: Needs, link: LinkRow): Promise<void> => {
+  for (const app of deps.db.select().from(fediApp).where(eq(fediApp.host, link.host)).all()) {
+    await revoke(deps, link.host, app, link.access_token)
+  }
+}
+
 export const saveLink = (
-  { db, now }: Pick<Deps, 'db' | 'now'>,
+  deps: Needs,
   accountId: string,
   app: AppRow,
   actor: Actor,
   token: string,
   handle: string,
 ): void => {
+  const { db, now } = deps
+  const before = linkOf(db, accountId)
   const values = {
     host: app.host,
     handle: handle.slice(0, 320),
@@ -108,6 +116,7 @@ export const saveLink = (
     .values({ account_id: accountId, ...values })
     .onConflictDoUpdate({ target: fediLink.account_id, set: values })
     .run()
+  if (before !== undefined && before.access_token !== token) void handBack(deps, before)
 }
 
 export const dropLink = async (deps: Needs, accountId: string): Promise<void> => {
@@ -116,9 +125,7 @@ export const dropLink = async (deps: Needs, accountId: string): Promise<void> =>
 
   deps.db.delete(fediLink).where(eq(fediLink.account_id, accountId)).run()
 
-  for (const app of deps.db.select().from(fediApp).where(eq(fediApp.host, link.host)).all()) {
-    await revoke(deps, link.host, app, link.access_token)
-  }
+  await handBack(deps, link)
 }
 
 export const statusOf = (db: Database, commentId: string): StatusRow | undefined =>
@@ -284,12 +291,19 @@ const keep = async (
   const at = deps.now()
   const values = { body, uri: sent.uri, url: sent.url, status_id: sent.id }
 
+  const twin = deps.db
+    .select({ comment_id: fediStatus.comment_id, kind: fediStatus.kind })
+    .from(fediStatus)
+    .where(and(eq(fediStatus.uri, sent.uri), ne(fediStatus.comment_id, commentId)))
+    .get()
+  if (twin !== undefined && twin.kind !== 'imported') {
+    deps.warn(`${link.host} answered comment ${commentId} with a post that is already known.`)
+    giveUp(deps, commentId)
+
+    return
+  }
+
   deps.db.transaction((tx) => {
-    const twin = tx
-      .select({ comment_id: fediStatus.comment_id })
-      .from(fediStatus)
-      .where(and(eq(fediStatus.uri, sent.uri), ne(fediStatus.comment_id, commentId)))
-      .get()
     if (twin !== undefined) tx.delete(comment).where(eq(comment.id, twin.comment_id)).run()
 
     tx.insert(fediStatus)

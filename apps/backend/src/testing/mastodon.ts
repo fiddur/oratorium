@@ -45,6 +45,7 @@ export const fakeMastodon = () => {
     username: '',
     origin_type: ACTIVITY,
     origin_down: false,
+    post_uri: '',
   }
 
   const reply = (id: string, who: string, content: string, extra: Json = {}): Json => {
@@ -129,7 +130,7 @@ export const fakeMastodon = () => {
     }
     statuses.push(made)
 
-    return answer(200, posted(made))
+    return answer(200, state.post_uri === '' ? posted(made) : { ...posted(made), uri: state.post_uri })
   }
 
   const change = (id: string, init: RequestInit | undefined): Response => {
@@ -205,7 +206,8 @@ export const fakeMastodon = () => {
   }
 
   const route = (url: URL, init: RequestInit | undefined): Response => {
-    if (url.origin === ELSEWHERE) {
+    const wanted = headerOf(init, 'accept') ?? ''
+    if (url.origin === ELSEWHERE || (wanted.includes('activity+json') && origin.has(url.href))) {
       const found = origin.get(url.href)
       if (state.origin_down) return answer(503, { error: 'down' })
 

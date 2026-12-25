@@ -57,14 +57,27 @@ const until = async (label, check, seconds = 20) => {
   throw new Error(`${label}: gave up after ${seconds} s`)
 }
 
-const throughMastodon = async (page, opener, name) => {
+const throughMastodon = async (page, opener, name, connecting = false) => {
   const [popup] = await Promise.all([page.waitForEvent('popup'), opener.click()])
   await popup.waitForSelector('input[name=server]')
   await popup.fill('input[name=server]', server)
   await popup.click('button[type=submit]')
   await popup.waitForSelector('input[name=name]')
   await popup.fill('input[name=name]', name)
-  await Promise.all([popup.waitForEvent('close').catch(() => undefined), popup.click('button[type=submit]')])
+  if (!connecting) {
+    await Promise.all([
+      popup.waitForEvent('close').catch(() => undefined),
+      popup.click('button[type=submit]'),
+    ])
+    return undefined
+  }
+
+  await popup.click('button[type=submit]')
+  await popup.waitForSelector('button[value=yes]')
+  const asked = (await popup.locator('h1').innerText()).trim()
+  await Promise.all([popup.waitForEvent('close').catch(() => undefined), popup.click('button[value=yes]')])
+
+  return asked
 }
 
 const run = async () => {
@@ -192,7 +205,13 @@ const run = async () => {
   await Promise.all([popup.waitForEvent('close').catch(() => undefined), popup.click('button[type=submit]')])
   await other.locator('.who strong').first().waitFor()
   expect('no box without a connected account', await other.locator('#write .share').count(), 0)
-  await throughMastodon(other, other.getByRole('button', { name: 'Connect Mastodon' }), `bo${stamp}`)
+  const asked = await throughMastodon(
+    other,
+    other.getByRole('button', { name: 'Connect Mastodon' }),
+    `bo${stamp}`,
+    true,
+  )
+  expect('connecting asks first, naming the account', asked, `Connect @bo${stamp}@${server}?`)
   await other.getByRole('button', { name: `Disconnect @bo${stamp}@${server}` }).waitFor()
   expect(
     'still the same person after connecting',

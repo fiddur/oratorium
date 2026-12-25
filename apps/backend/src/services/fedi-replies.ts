@@ -10,7 +10,7 @@ import { countOf } from '../db/count.ts'
 import { isUniqueViolation } from '../db/errors.ts'
 import { account, comment, commentVersion, fediApp, fediStatus, page, site } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
-import { nameOf } from './accounts.ts'
+import { accountOf, nameOf } from './accounts.ts'
 import { MAX_VERSIONS, trusted } from './comments.ts'
 import { storeAvatar } from './images.ts'
 import { plainHtml } from './markdown.ts'
@@ -118,12 +118,14 @@ interface Sure {
 export interface Memory {
   waits: Map<string, { tries: number; until: number }>
   actors: Map<string, Actor>
+  gone_from: Map<string, number>
   may_bring: (host: string, at: number) => boolean
 }
 
 export const createMemory = (): Memory => ({
   waits: new Map(),
   actors: new Map(),
+  gone_from: new Map(),
   may_bring: createPace(FROM_ONE_SERVER_A_DAY, DAY),
 })
 
@@ -236,7 +238,10 @@ const bring = async (
   const id = newId()
   const at = deps.now()
   const status = firstStatus(deps, root.site, author)
-  const written = new Date(Math.min(Date.parse(reply.created_at), at.getTime())).toISOString()
+  const earliest = Date.parse(root.comment.created_at)
+  const written = new Date(
+    Math.max(Math.min(Date.parse(reply.created_at), at.getTime()), earliest),
+  ).toISOString()
 
   try {
     db.transaction((tx) => {
@@ -311,6 +316,7 @@ const revise = async (deps: Deps, known: StatusRow, reply: Reply, sure: Sure): P
     .where(eq(fediStatus.comment_id, known.comment_id))
     .run()
   if (found === undefined || markdown === '') return
+  if (accountOf(db, found.comment.account_id)?.blocked_at !== null) return
 
   const row = found.comment
   const versions = db
@@ -339,17 +345,20 @@ const revise = async (deps: Deps, known: StatusRow, reply: Reply, sure: Sure): P
   })
 }
 
-const clearGone = async (deps: Deps, root: Root, seen: Set<string>): Promise<void> => {
+const clearGone = async (deps: Deps, root: Root, seen: Set<string>, { memory }: Pass): Promise<void> => {
   const { db } = deps
   const missing = db
     .select()
     .from(fediStatus)
     .where(and(eq(fediStatus.kind, 'imported'), eq(fediStatus.root_comment_id, root.comment.id)))
+    .orderBy(asc(fediStatus.created_at), asc(fediStatus.comment_id))
     .all()
     .filter((row) => !seen.has(row.uri))
-    .slice(0, GONE_CHECKS)
+  const from = (memory.gone_from.get(root.comment.id) ?? 0) % Math.max(missing.length, 1)
+  if (memory.gone_from.size >= KEPT) memory.gone_from.clear()
+  memory.gone_from.set(root.comment.id, from + GONE_CHECKS)
 
-  for (const row of missing) {
+  for (const row of [...missing.slice(from), ...missing.slice(0, from)].slice(0, GONE_CHECKS)) {
     if (await statusGone(deps, row.host, row.status_id)) {
       db.delete(comment).where(eq(comment.id, row.comment_id)).run()
     }
@@ -454,7 +463,10 @@ const check = async (deps: Deps, root: Root, allowed: Allowed, pass: Pass): Prom
   const found = await repliesTo(deps, root.status.host, homeOf(deps, root.status.host), root.status.status_id)
   if (found === undefined) return settle(deps, root, root.status.failures + 1)
   if (found === 'gone') {
-    db.delete(fediStatus).where(eq(fediStatus.comment_id, root.comment.id)).run()
+    db.transaction((tx) => {
+      tx.delete(fediStatus).where(eq(fediStatus.comment_id, root.comment.id)).run()
+      tx.update(comment).set({ share: false }).where(eq(comment.id, root.comment.id)).run()
+    })
 
     return
   }
@@ -462,7 +474,7 @@ const check = async (deps: Deps, root: Root, allowed: Allowed, pass: Pass): Prom
   const replies = found.slice(0, MOST_REPLIES)
 
   await take(deps, root, replies, allowed, pass)
-  await clearGone(deps, root, new Set(replies.map((reply) => reply.uri)))
+  await clearGone(deps, root, new Set(replies.map((reply) => reply.uri)), pass)
   settle(deps, root, 0)
 }
 

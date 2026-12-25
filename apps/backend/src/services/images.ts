@@ -9,7 +9,6 @@ import type { Deps } from '../deps.ts'
 
 import { account, image } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
-import { sanitiseSvg } from './svg.ts'
 
 const MAX_SIDE = 1600
 
@@ -35,21 +34,27 @@ interface Made {
   height: number | null
 }
 
+const MAX_SVG_BYTES = 300_000
+
 const looksLikeSvg = (bytes: Buffer, contentType: string): boolean =>
-  contentType.startsWith(SVG) ||
-  /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!doctype svg[^>]*>\s*)?<svg[\s>]/i.test(
-    bytes.subarray(0, 2000).toString('utf8'),
-  )
+  contentType.startsWith(SVG) || /<svg[\s>]/i.test(bytes.subarray(0, 2000).toString('latin1'))
 
-const make = async (bytes: Buffer, contentType: string): Promise<Made | undefined> => {
-  if (looksLikeSvg(bytes, contentType)) {
-    const clean = sanitiseSvg(bytes.toString('utf8'))
+const drawn = async (
+  sandbox: Deps['sandbox'],
+  accountId: string,
+  bytes: Buffer,
+): Promise<Made | 'rate' | undefined> => {
+  if (bytes.length > MAX_SVG_BYTES) return undefined
 
-    return clean === undefined
-      ? undefined
-      : { bytes: Buffer.from(clean, 'utf8'), content_type: SVG, width: null, height: null }
-  }
+  const clean = await sandbox({ kind: 'svg', text: bytes.toString('utf8'), account_id: accountId })
+  if (clean.busy) return 'rate'
 
+  return clean.value === undefined
+    ? undefined
+    : { bytes: Buffer.from(clean.value, 'utf8'), content_type: SVG, width: null, height: null }
+}
+
+const pictured = async (bytes: Buffer): Promise<Made | undefined> => {
   try {
     const { data, info } = await sharp(bytes, {
       animated: true,
@@ -67,15 +72,18 @@ const make = async (bytes: Buffer, contentType: string): Promise<Made | undefine
   }
 }
 
-export type Stored = { id: string } | { error: 'unsupported' | 'quota' }
+export type Stored = { id: string } | { error: 'unsupported' | 'quota' | 'rate' }
 
 export const storeImage = async (
-  { db, config, now }: Deps,
+  { db, config, now, sandbox }: Deps,
   accountId: string,
   bytes: Buffer,
   contentType: string,
 ): Promise<Stored> => {
-  const made = await make(bytes, contentType)
+  const made = looksLikeSvg(bytes, contentType)
+    ? await drawn(sandbox, accountId, bytes)
+    : await pictured(bytes)
+  if (made === 'rate') return { error: 'rate' }
   if (made === undefined) return { error: 'unsupported' }
 
   const used = Number(

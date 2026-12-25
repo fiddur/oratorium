@@ -7,10 +7,13 @@ import { runMigrations } from './db/migrate.ts'
 import { createMailer } from './mail.ts'
 import { adminExists } from './services/accounts.ts'
 import { isPublicHost } from './services/net.ts'
+import { createSandbox } from './services/sandbox.ts'
 
 const config = readConfig(process.env)
 const handle = createDb({ url: path.join(config.data_dir, 'oratorium.sqlite') })
 runMigrations(handle)
+
+const sandbox = createSandbox()
 
 const app = buildApp(
   {
@@ -19,6 +22,7 @@ const app = buildApp(
     now: () => new Date(),
     fetch,
     public_host: isPublicHost,
+    sandbox: sandbox.run,
     send_mail: createMailer(config),
     warn: (message) => app.log.warn(message),
   },
@@ -27,6 +31,7 @@ const app = buildApp(
 
 const stop = async () => {
   await app.close()
+  sandbox.close()
   handle.close()
   process.exit(0)
 }

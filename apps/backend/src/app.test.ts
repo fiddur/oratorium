@@ -380,6 +380,29 @@ describe('moderation', () => {
     expect(await history(made.id)).toHaveLength(2)
   })
 
+  test('deleting does not buy more writes, and a reply needs a parent the person can read', async () => {
+    const { app, person, post } = await setup({ moderation: 'first' })
+    const anna = person('Anna')
+    const bo = person('Bo')
+    const answers = []
+    for (let round = 0; round < 9; round += 1) {
+      const made = await post(anna, `Round ${round}`)
+      answers.push(made.statusCode)
+      if (made.statusCode === 201) {
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/comments/${made.json<Comment>().id}`,
+          headers: anna.headers,
+        })
+      }
+    }
+    expect(answers).toEqual([201, 201, 201, 201, 201, 201, 201, 201, 429])
+
+    const held = (await post(bo, 'Held for now')).json<Comment>()
+    expect(held.status).toBe('pending')
+    expect((await post(person('Cy'), 'Reply to what I cannot see', held.id)).statusCode).toBe(400)
+  })
+
   test('a blocked owner no longer reads the queue', async () => {
     const { app, person, post, admin } = await setup()
     const owner = person('Olga', { origin: OWN })

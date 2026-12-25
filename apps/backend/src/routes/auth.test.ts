@@ -2,6 +2,8 @@ import type { AdminMe, Session } from '@oratorium/shared'
 
 import { describe, expect, test } from 'vitest'
 
+import { countOf } from '../db/count.ts'
+import { login } from '../db/schema.ts'
 import { HOST, testApp } from '../testing/harness.ts'
 
 const OWN = 'https://comments.example.org'
@@ -265,5 +267,31 @@ describe('signing in', () => {
       payload: { ticket, code: passOf(done.body).code },
     })
     expect(claimed.json<Session>().me.name).toBe('Tester')
+  })
+
+  test('old sign-in rows make room, so nobody can shut sign-in by starting many', async () => {
+    const clock = { at: Date.parse('2026-12-22T12:00:00Z') }
+    const { app, deps } = testApp({ now: () => new Date(clock.at) })
+    const start = (address: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/auth/tickets',
+        remoteAddress: address,
+        payload: { site_id: null },
+      })
+
+    for (let round = 0; round < 60; round += 1) expect((await start('203.0.113.9')).statusCode).toBe(201)
+    expect((await start('203.0.113.9')).statusCode).toBe(429)
+    expect((await start('203.0.113.10')).statusCode).toBe(201)
+    expect(countOf(deps.db, login, undefined)).toBe(61)
+
+    clock.at += 16 * 60_000
+    expect((await start('203.0.113.9')).statusCode).toBe(201)
+    expect(countOf(deps.db, login, undefined)).toBe(1)
+
+    for (let round = 0; round < 5010; round += 1) {
+      expect((await start(`198.51.${Math.floor(round / 250)}.${round % 250}`)).statusCode).toBe(201)
+    }
+    expect(countOf(deps.db, login, undefined)).toBe(5000)
   })
 })

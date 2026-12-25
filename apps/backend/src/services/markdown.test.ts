@@ -3,6 +3,8 @@ import { describe, expect, test } from 'vitest'
 import { diffWords } from './diff.ts'
 import { absoluteHtml, excerptOf, renderMarkdown } from './markdown.ts'
 import { createPace } from './pace.ts'
+import { createSandbox } from './sandbox.ts'
+import { shapeOf } from './shape.ts'
 import { sanitiseSvg } from './svg.ts'
 
 describe('renderMarkdown', () => {
@@ -149,6 +151,60 @@ describe('markdown that tries to be expensive', () => {
     expect(quick(nested)).not.toContain('<li>')
     expect(quick(many)).not.toContain('<em>')
     expect(quick(many)).toContain('*a*')
+  })
+})
+
+describe('the sandbox', () => {
+  const HEAVY = '!_0'.repeat(6667)
+
+  test('renders in a worker, gives up on costly input and stays usable', async () => {
+    const sandbox = createSandbox({ timeout_ms: 400, budget_ms: 700 })
+    const ask = (text: string, account_id: string) => sandbox.run({ kind: 'markdown', text, account_id })
+
+    expect((await ask('hi **there**', 'anna')).value).toBe('<p>hi <strong>there</strong></p>')
+
+    const started = Date.now()
+    expect(await ask(HEAVY, 'mallory')).toEqual({ value: undefined, busy: false })
+    expect(await ask(HEAVY, 'mallory')).toEqual({ value: undefined, busy: false })
+    expect(Date.now() - started).toBeLessThan(3000)
+    expect(await ask('hi', 'mallory')).toEqual({ value: undefined, busy: true })
+
+    expect((await ask('still *here*', 'anna')).value).toBe('<p>still <em>here</em></p>')
+    expect(
+      (
+        await sandbox.run({
+          kind: 'svg',
+          text: `<svg>${'< <g>'.repeat(12_000)}<rect/></svg>`,
+          account_id: 'bo',
+        })
+      ).value,
+    ).toBeUndefined()
+    expect(
+      (
+        await sandbox.run({
+          kind: 'svg',
+          text: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>',
+          account_id: 'cy',
+        })
+      ).value,
+    ).toContain('<rect')
+    sandbox.close()
+  }, 20_000)
+})
+
+describe('excerptOf', () => {
+  test('stays quick on text made to be slow', () => {
+    const started = Date.now()
+    excerptOf('!['.repeat(10_000))
+    excerptOf('['.repeat(20_000))
+
+    expect(Date.now() - started).toBeLessThan(200)
+  })
+})
+
+describe('shapeOf', () => {
+  test('counts tags that a stray bracket tries to hide', () => {
+    expect(shapeOf(`<svg>${'< <g>'.repeat(500)}</svg>`)).toEqual({ tags: 501, depth: 501 })
   })
 })
 

@@ -2,7 +2,7 @@ import type { Comment, CommentStatus, Tombstone, Version, VersionInfo } from '@o
 import type { CommentInput } from '@oratorium/shared/schemas'
 import type { SQL } from 'drizzle-orm'
 
-import { and, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import type { Database, Reader } from '../db/client.ts'
 import type { Deps } from '../deps.ts'
@@ -14,15 +14,13 @@ import { newId } from '../tokens.ts'
 import { avatarUrl } from './accounts.ts'
 import { diffWords } from './diff.ts'
 import { releaseImages } from './images.ts'
-import { absoluteHtml, renderMarkdown } from './markdown.ts'
+import { absoluteHtml } from './markdown.ts'
 
 export type SiteRow = typeof site.$inferSelect
 
 type CommentRow = typeof comment.$inferSelect
 
 type VersionRow = typeof commentVersion.$inferSelect
-
-const PER_MINUTE = 8
 
 const MAX_VERSIONS = 30
 
@@ -208,7 +206,7 @@ const firstStatus = (db: Database, row: SiteRow, viewer: Account): CommentStatus
   return trusted(db, row.id, viewer.id) ? 'visible' : 'pending'
 }
 
-export type WriteError = 'blocked' | 'rate' | 'parent' | 'missing' | 'forbidden' | 'page' | 'full'
+export type WriteError = 'blocked' | 'parent' | 'missing' | 'forbidden' | 'page' | 'full'
 
 export interface Written {
   comment: Comment
@@ -228,34 +226,31 @@ const single = (
     : toComment({ deps, viewer, moderator: false, owners: ownerIds(deps.db, siteId) }, entry)
 }
 
-const tooFast = ({ db, now }: Pick<Deps, 'db' | 'now'>, accountId: string): boolean => {
-  const since = new Date(now().getTime() - 60_000).toISOString()
-  const recent = db
-    .select({ total: count() })
-    .from(commentVersion)
-    .innerJoin(comment, eq(comment.id, commentVersion.comment_id))
-    .where(and(eq(comment.account_id, accountId), gt(commentVersion.created_at, since)))
-    .get()
-
-  return (recent?.total ?? 0) >= PER_MINUTE
-}
-
 const onSite = ({ config }: Pick<Deps, 'config'>, row: SiteRow, url: string): boolean => {
   const origin = new URL(url).origin
 
   return origin === config.origin || row.origins.includes(origin)
 }
 
+const answerable = (
+  db: Database,
+  row: SiteRow,
+  viewer: Account,
+  parent: typeof comment.$inferSelect,
+): boolean =>
+  parent.removed_at === null &&
+  (parent.status === 'visible' || parent.account_id === viewer.id || canModerate(db, row.id, viewer))
+
 export const createComment = (
   deps: Deps,
   row: SiteRow,
   viewer: Account,
   input: CommentInput,
+  html: string,
 ): Written | { error: WriteError } => {
   const { db, now } = deps
   if (viewer.blocked_at !== null) return { error: 'blocked' }
   if (!onSite(deps, row, input.page_url)) return { error: 'page' }
-  if (tooFast(deps, viewer.id)) return { error: 'rate' }
 
   const known = pageOf(db, row.id, input.page_key)
   const parent =
@@ -264,7 +259,7 @@ export const createComment = (
       : db.select().from(comment).where(eq(comment.id, input.parent_id)).get()
   if (
     input.parent_id !== null &&
-    (parent === undefined || parent.page_id !== known?.id || parent.removed_at !== null)
+    (parent === undefined || parent.page_id !== known?.id || !answerable(db, row, viewer, parent))
   ) {
     return { error: 'parent' }
   }
@@ -290,7 +285,7 @@ export const createComment = (
         id: newId(),
         comment_id: id,
         markdown: input.markdown,
-        html: renderMarkdown(input.markdown),
+        html,
         held: status !== 'visible',
         created_at: at,
       })
@@ -351,6 +346,7 @@ export const editComment = (
   context: Context,
   viewer: Account,
   markdown: string,
+  html: string,
 ): Comment | { error: WriteError } => {
   const { db } = deps
   if (viewer.blocked_at !== null) return { error: 'blocked' }
@@ -359,7 +355,6 @@ export const editComment = (
   }
 
   if (latestOf(db, context.comment.id)?.markdown !== markdown) {
-    if (tooFast(deps, viewer.id)) return { error: 'rate' }
     if (versionRows(db, context.comment.id, true).length >= MAX_VERSIONS) return { error: 'full' }
 
     const again = heldAgain(db, context, viewer)
@@ -370,7 +365,7 @@ export const editComment = (
           id: newId(),
           comment_id: context.comment.id,
           markdown,
-          html: renderMarkdown(markdown),
+          html,
           held: again || context.comment.status !== 'visible',
           created_at: deps.now().toISOString(),
         })

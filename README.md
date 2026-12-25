@@ -42,6 +42,10 @@ echo 'PUBLIC_URL=https://comments.example.org' > .env
 docker compose up -d
 ```
 
+The proxy should pass the visitor's address on in `X-Forwarded-For`, as nginx, Caddy and Traefik do when
+set up as a reverse proxy. Oratorium trusts one proxy in front of it and uses that address to limit how
+often one visitor can start a sign-in.
+
 ```bash
 docker compose logs oratorium | grep 'No admin yet'
 ```
@@ -124,9 +128,10 @@ person can still read and sign in but cannot write, edit or upload.
 - Pictures can only be ones uploaded here. Photos are re-encoded to WebP, which also drops location
   data. SVG drawings are allowed: scripts, event handlers, links and outside references are removed
   with DOMPurify when they are uploaded, and they are served with a policy that forbids scripts.
-- Input that would be costly to process is refused or shown as plain text: drawings over 300 kB or
-  nested very deep, very wide tables, and markup nested dozens of levels. Previews, uploads and writes
-  are paced per person.
+- Markdown and drawings are processed on a separate thread with a one-second limit, so input made to be
+  slow cannot hold up the server: such a comment is shown as plain text and such a drawing is refused.
+  Drawings over 300 kB, very wide tables and very deep nesting are turned away before that. Previews,
+  uploads, writes and the processing time itself are limited per person, sign-in starts per address.
 
 ## Settings
 

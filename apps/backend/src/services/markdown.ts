@@ -10,7 +10,7 @@ const MAX_QUOTE_DEPTH = 6
 
 const MAX_HTML = 200_000
 
-const MAX_TAGS = 6000
+const MAX_TAGS = 3000
 
 const MAX_DEPTH = 40
 
@@ -86,7 +86,7 @@ const marked = new Marked({
   },
 })
 
-const asText = (markdown: string): string => `<p>${escape(markdown).replaceAll('\n', '<br>')}</p>`
+export const plainHtml = (markdown: string): string => `<p>${escape(markdown).replaceAll('\n', '<br>')}</p>`
 
 const draft = (markdown: string): string | undefined => {
   try {
@@ -108,7 +108,7 @@ export const renderMarkdown = (markdown: string): string => {
   const drafted = draft(markdown)
 
   return purifier
-    .sanitize(drafted !== undefined && light(drafted) ? drafted : asText(markdown), {
+    .sanitize(drafted !== undefined && light(drafted) ? drafted : plainHtml(markdown), {
       ALLOWED_TAGS: TAGS,
       ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'start', 'align'],
       ALLOW_DATA_ATTR: false,
@@ -121,6 +121,7 @@ export const absoluteHtml = (html: string, publicUrl: string): string =>
 
 export const excerptOf = (markdown: string, length = 160): string => {
   const plain = markdown
+    .slice(0, length * 4)
     .replaceAll(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replaceAll(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replaceAll(/[*_`>#~]+/g, '')

@@ -1,5 +1,5 @@
 import type { Thread } from '@oratorium/shared'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
 import { commentStatuses } from '@oratorium/shared'
 import {
@@ -28,7 +28,7 @@ import {
   versionsOf,
 } from '../services/comments.ts'
 import { avatarFile, imageFile, MAX_UPLOAD_BYTES, storeImage } from '../services/images.ts'
-import { absoluteHtml, renderMarkdown } from '../services/markdown.ts'
+import { absoluteHtml, plainHtml } from '../services/markdown.ts'
 import { notifyOwners } from '../services/notify.ts'
 import { createPace } from '../services/pace.ts'
 import { publicProviders } from '../services/providers.ts'
@@ -36,7 +36,6 @@ import { siteOf } from '../services/sites.ts'
 
 const STATUS: Record<WriteError, number> = {
   blocked: 403,
-  rate: 429,
   parent: 400,
   missing: 404,
   forbidden: 403,
@@ -48,7 +47,11 @@ const statusSchema = z.object({ status: z.enum(commentStatuses).exclude(['pendin
 
 const RENDERS_A_MINUTE = 40
 
+const WRITES_A_MINUTE = 8
+
 const UPLOADS_A_MINUTE = 20
+
+const UPLOAD_STATUS = { unsupported: 415, quota: 413, rate: 429 }
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'
 
@@ -57,6 +60,13 @@ const SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => {
   const { db, config, now } = deps
   const mayRender = createPace(RENDERS_A_MINUTE)
+  const mayWrite = createPace(WRITES_A_MINUTE)
+
+  const htmlOf = async (accountId: string, markdown: string): Promise<string | undefined> => {
+    const made = await deps.sandbox({ kind: 'markdown', text: markdown, account_id: accountId })
+
+    return made.busy ? undefined : (made.value ?? plainHtml(markdown))
+  }
   const mayUpload = createPace(UPLOADS_A_MINUTE)
 
   app.get<{ Params: { site: string }; Querystring: { page?: string } }>(
@@ -80,7 +90,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     },
   )
 
-  app.post<{ Params: { site: string } }>('/api/sites/:site/comments', (request, reply) => {
+  app.post<{ Params: { site: string } }>('/api/sites/:site/comments', async (request, reply) => {
     const row = siteOf(db, request.params.site)
     if (row === undefined) return fail(reply, 404, 'not_found')
     if (!originOk(request, deps, row)) return fail(reply, 403, 'origin')
@@ -91,7 +101,12 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const input = bodyOf(commentInputSchema, request)
     if (input === undefined) return fail(reply, 400, 'invalid')
 
-    const made = createComment(deps, row, viewer, input)
+    if (!mayWrite(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
+
+    const html = await htmlOf(viewer.id, input.markdown)
+    if (html === undefined) return fail(reply, 429, 'rate')
+
+    const made = createComment(deps, row, viewer, input, html)
     if ('error' in made) return fail(reply, STATUS[made.error], made.error)
 
     void notifyOwners(deps, row, made.page_id, made.comment)
@@ -99,7 +114,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     return reply.code(201).send(made.comment)
   })
 
-  app.put<{ Params: { id: string } }>('/api/comments/:id', (request, reply) => {
+  app.put<{ Params: { id: string } }>('/api/comments/:id', async (request, reply) => {
     const viewer = viewerOf(request, deps)
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
 
@@ -110,7 +125,12 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const input = bodyOf(commentEditSchema, request)
     if (input === undefined) return fail(reply, 400, 'invalid')
 
-    const saved = editComment(deps, context, viewer, input.markdown)
+    if (!mayWrite(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
+
+    const html = await htmlOf(viewer.id, input.markdown)
+    if (html === undefined) return fail(reply, 429, 'rate')
+
+    const saved = editComment(deps, context, viewer, input.markdown, html)
     if ('error' in saved) return fail(reply, STATUS[saved.error], saved.error)
     if (saved.status === 'pending' && context.comment.status === 'visible') {
       void notifyOwners(deps, context.site, context.page.id, saved)
@@ -173,7 +193,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     return reply.send({ id: context.comment.id, status: input.status })
   })
 
-  app.post('/api/render', (request, reply) => {
+  app.post('/api/render', async (request, reply) => {
     const viewer = viewerOf(request, deps)
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
     if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
@@ -182,21 +202,33 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const input = bodyOf(renderInputSchema, request)
     if (input === undefined) return fail(reply, 400, 'invalid')
 
-    return reply.send({ html: absoluteHtml(renderMarkdown(input.markdown), config.public_url) })
+    const html = await htmlOf(viewer.id, input.markdown)
+    if (html === undefined) return fail(reply, 429, 'rate')
+
+    return reply.send({ html: absoluteHtml(html, config.public_url) })
   })
 
-  app.post('/api/images', { bodyLimit: MAX_UPLOAD_BYTES }, async (request, reply) => {
-    const viewer = viewerOf(request, deps)
-    if (viewer === undefined) return fail(reply, 401, 'sign_in')
-    if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
-    if (!Buffer.isBuffer(request.body) || request.body.length === 0) return fail(reply, 400, 'invalid')
-    if (!mayUpload(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
+  const signedInFirst = (request: FastifyRequest, reply: FastifyReply, done: () => void): void => {
+    if (viewerOf(request, deps) === undefined) void fail(reply, 401, 'sign_in')
+    else done()
+  }
 
-    const stored = await storeImage(deps, viewer.id, request.body, request.headers['content-type'] ?? '')
-    if ('error' in stored) return fail(reply, stored.error === 'quota' ? 413 : 415, stored.error)
+  app.post(
+    '/api/images',
+    { bodyLimit: MAX_UPLOAD_BYTES, onRequest: signedInFirst },
+    async (request, reply) => {
+      const viewer = viewerOf(request, deps)
+      if (viewer === undefined) return fail(reply, 401, 'sign_in')
+      if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
+      if (!Buffer.isBuffer(request.body) || request.body.length === 0) return fail(reply, 400, 'invalid')
+      if (!mayUpload(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
 
-    return reply.code(201).send({ id: stored.id, path: `/api/images/${stored.id}` })
-  })
+      const stored = await storeImage(deps, viewer.id, request.body, request.headers['content-type'] ?? '')
+      if ('error' in stored) return fail(reply, UPLOAD_STATUS[stored.error], stored.error)
+
+      return reply.code(201).send({ id: stored.id, path: `/api/images/${stored.id}` })
+    },
+  )
 
   app.get<{ Params: { id: string } }>('/api/images/:id', (request, reply) => {
     const found = imageFile(deps, request.params.id)

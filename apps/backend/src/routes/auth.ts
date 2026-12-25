@@ -2,19 +2,20 @@ import type { Session } from '@oratorium/shared'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 
 import { loginClaimSchema, loginStartSchema } from '@oratorium/shared/schemas'
-import { and, eq, lt } from 'drizzle-orm'
+import { eq, inArray, lt } from 'drizzle-orm'
 import { createHash, randomBytes } from 'node:crypto'
 
 import type { Deps } from '../deps.ts'
 import type { Profile } from '../services/accounts.ts'
 
 import { countOf } from '../db/count.ts'
-import { login, page } from '../db/schema.ts'
+import { login } from '../db/schema.ts'
 import { bodyOf, fail, sameText, setupTokenOk, textOf } from '../http.ts'
 import { devPage, donePage, failedPage, loginPage } from '../pages.ts'
 import { accountOf, adminExists, issueSession, makeAdmin, signInWith, toMe } from '../services/accounts.ts'
 import { authorizeUrl, fetchProfile } from '../services/idp.ts'
 import { storeAvatar } from '../services/images.ts'
+import { createPace } from '../services/pace.ts'
 import { publicProviders, redirectUri, usableProvider } from '../services/providers.ts'
 import { siteOf } from '../services/sites.ts'
 import { digestOf, mintToken } from '../tokens.ts'
@@ -22,6 +23,8 @@ import { digestOf, mintToken } from '../tokens.ts'
 const LIFETIME_MS = 15 * 60_000
 
 const MAX_OPEN = 5000
+
+const STARTS_A_MINUTE = 60
 
 const DONE_SCRIPT = `(function () {
   var data = document.getElementById('handover').dataset
@@ -40,6 +43,7 @@ const challengeOf = (verifier: string): string => createHash('sha256').update(ve
 
 export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
   const { db, config, now } = deps
+  const mayStart = createPace(STARTS_A_MINUTE)
 
   const show = (reply: FastifyReply, status: number, body: string): FastifyReply =>
     reply
@@ -52,24 +56,29 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       )
       .send(body)
 
-  const returnFor = (
-    origin: string,
-    siteId: string | undefined,
-    wanted: string | undefined,
-  ): string | null => {
+  const returnFor = (origin: string, wanted: string | undefined): string | null => {
     const back = wanted === undefined ? undefined : new URL(wanted)
-    if (back === undefined || back.origin !== origin) return null
 
-    const whole = back.origin + back.pathname + back.search
-    const known =
-      siteId !== undefined &&
-      db
-        .select({ id: page.id })
-        .from(page)
-        .where(and(eq(page.site_id, siteId), eq(page.url, whole)))
-        .get() !== undefined
+    return back === undefined || back.origin !== origin ? null : back.origin + back.pathname
+  }
 
-    return known ? whole : back.origin + back.pathname
+  const makeRoom = (at: Date): void => {
+    db.delete(login)
+      .where(lt(login.created_at, new Date(at.getTime() - LIFETIME_MS).toISOString()))
+      .run()
+
+    const extra = countOf(db, login, undefined) - MAX_OPEN + 1
+    if (extra <= 0) return
+
+    const oldest = db.select({ state: login.state }).from(login).orderBy(login.created_at).limit(extra).all()
+    db.delete(login)
+      .where(
+        inArray(
+          login.state,
+          oldest.map((row) => row.state),
+        ),
+      )
+      .run()
   }
 
   const pending = (state: string | undefined): LoginRow | undefined => {
@@ -112,13 +121,12 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (origin !== config.origin && row?.origins.includes(origin) !== true) return fail(reply, 403, 'origin')
 
     const at = now()
-    if (countOf(db, login, undefined) >= MAX_OPEN) return fail(reply, 429, 'rate')
+    if (!mayStart(request.ip, at.getTime())) return fail(reply, 429, 'rate')
+
+    makeRoom(at)
     const { token: ticket, token_hash: ticket_hash } = mintToken()
     const state = mintToken().token
 
-    db.delete(login)
-      .where(lt(login.created_at, new Date(at.getTime() - LIFETIME_MS).toISOString()))
-      .run()
     db.insert(login)
       .values({
         state,
@@ -128,7 +136,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
         origin,
         site_id: row?.id ?? null,
         setup: setupTokenOk(deps, input.setup_token),
-        return_url: returnFor(origin, row?.id, input.return_url),
+        return_url: returnFor(origin, input.return_url),
         created_at: at.toISOString(),
       })
       .run()

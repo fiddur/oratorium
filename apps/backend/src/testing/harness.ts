@@ -9,6 +9,8 @@ import { readConfig } from '../config.ts'
 import { createDb } from '../db/client.ts'
 import { runMigrations } from '../db/migrate.ts'
 import { issueSession, makeAdmin, signInWith } from '../services/accounts.ts'
+import { renderMarkdown } from '../services/markdown.ts'
+import { sanitiseSvg } from '../services/svg.ts'
 
 export const HOST = 'https://blog.example.org'
 
@@ -33,6 +35,8 @@ export const testDeps = (overrides: Partial<Deps> = {}, env: Record<string, stri
     },
     fetch: () => Promise.reject(new Error('no network in tests')),
     public_host: () => Promise.resolve(true),
+    sandbox: ({ kind, text }) =>
+      Promise.resolve({ value: kind === 'markdown' ? renderMarkdown(text) : sanitiseSvg(text), busy: false }),
     send_mail: (mail) => {
       mails.push(mail)
 

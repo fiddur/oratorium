@@ -9,7 +9,7 @@ const MAX_DEPTH = 64
 
 const purifier = newPurifier()
 
-const OUTSIDE = /url\s*\(\s*["']?\s*[^#"'\s)]|\\|@import|expression|\/\//i
+const OUTSIDE = /url\s*\(\s*["']?\s*[^#"'\s)]|\\|@import|expression|image-set|image\s*\(|\/\//i
 
 purifier.addHook('afterSanitizeAttributes', (node) => {
   for (const { name, value } of Array.from(node.attributes)) {
@@ -27,24 +27,22 @@ const light = (source: string): boolean => {
   return shape.tags <= MAX_TAGS && shape.depth <= MAX_DEPTH
 }
 
-const clean = (source: string): Element | undefined => {
+const clean = (source: string): string | undefined => {
   try {
     const body = purifier.sanitize(source, {
       USE_PROFILES: { svg: true, svgFilters: true },
       FORBID_TAGS: ['style', 'a', 'image', 'foreignObject'],
       RETURN_DOM: true,
     })
+    const root = body?.firstElementChild ?? undefined
+    if (root === undefined || root.nodeName.toLowerCase() !== 'svg' || root.childElementCount === 0) {
+      return undefined
+    }
 
-    return body?.firstElementChild ?? undefined
+    return new purifyWindow.XMLSerializer().serializeToString(root)
   } catch {
     return undefined
   }
 }
 
-export const sanitiseSvg = (source: string): string | undefined => {
-  const root = light(source) ? clean(source) : undefined
-  if (root === undefined || root.nodeName.toLowerCase() !== 'svg') return undefined
-  if (root.childElementCount === 0) return undefined
-
-  return new purifyWindow.XMLSerializer().serializeToString(root)
-}
+export const sanitiseSvg = (source: string): string | undefined => (light(source) ? clean(source) : undefined)

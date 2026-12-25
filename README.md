@@ -29,6 +29,10 @@ Put the address people will use in `.env` (see `.env.example`), start it, and pu
 speaks HTTPS:
 
 ```bash
+mkdir -p data && sudo chown 1000:1000 data
+```
+
+```bash
 echo 'PUBLIC_URL=https://comments.example.org' > .env
 ```
 
@@ -45,7 +49,8 @@ through it: that makes you the admin. Then add a site under **Sites** and copy i
 
 ## What it stores, and where
 
-Everything lives in the one folder mounted at `/data`:
+Everything lives in the one folder mounted at `/data`. The server runs as user 1000 and has to be able
+to write there:
 
 | Path                       | What it is                                                                  |
 | -------------------------- | --------------------------------------------------------------------------- |

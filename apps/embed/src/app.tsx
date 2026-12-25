@@ -9,7 +9,7 @@ import type { Strings } from './strings.ts'
 import { Composer } from './composer.tsx'
 import { Ctx, useShared } from './context.ts'
 import { History } from './history.tsx'
-import { Avatar } from './parts.tsx'
+import { Avatar, Stars } from './parts.tsx'
 import { fullTime, relativeTime } from './time.ts'
 
 const WATCH_MS = 800
@@ -137,6 +137,7 @@ const Item = ({ comment, replies, root }: { comment: Comment; replies: Comment[]
         <div class="meta">
           <strong>{author.name}</strong>
           {author.owner && <span class="badge">{t.author}</span>}
+          {comment.rating !== null && <Stars rating={comment.rating} label={t.rated(comment.rating)} />}
           <Stamp comment={comment} />
           {comment.version_count > 1 && (
             <button class="lk quiet" type="button" onClick={() => openHistory(comment)}>
@@ -236,7 +237,18 @@ export const App = ({ api, page, t, lang, root }: Props) => {
 
     setFailure(undefined)
     setThread(answered.data)
-  }, [api, page, t])
+    root.host.dispatchEvent(
+      new CustomEvent('oratorium:thread', {
+        bubbles: true,
+        detail: {
+          count: answered.data.comments.filter(
+            (comment) => comment.tombstone === null && comment.status === 'visible',
+          ).length,
+          rating: answered.data.rating_summary === null ? null : { ...answered.data.rating_summary },
+        },
+      }),
+    )
+  }, [api, page, t, root])
 
   useEffect(() => {
     void reload().then(() => {
@@ -362,12 +374,21 @@ export const App = ({ api, page, t, lang, root }: Props) => {
   }
   const top = thread.comments.filter((comment) => comment.parent_id === null)
   const count = thread.comments.filter((comment) => comment.tombstone === null).length
+  const summary = thread.rating_summary
 
   return (
     <Ctx.Provider value={shared}>
       <section class="o" aria-label={t.comments(count)} lang={lang}>
         <div class="head">
           <h2>{count === 0 ? t.none : t.comments(count)}</h2>
+          {summary !== null && (
+            <span class="sum">
+              <span class="stars" aria-hidden="true">
+                ★
+              </span>{' '}
+              {t.average(summary.average.toLocaleString(lang, { minimumFractionDigits: 1 }), summary.count)}
+            </span>
+          )}
           {count > 2 && (
             <a
               href="#write"

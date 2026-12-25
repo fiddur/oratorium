@@ -513,3 +513,62 @@ ins {
       border-color 0.12s;
   }
 }
+
+.stars {
+  color: var(--a);
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.stars .off {
+  color: color-mix(in srgb, var(--o-fg) 68%, transparent);
+}
+.sum {
+  font-size: 0.875em;
+  color: var(--q);
+  margin-right: auto;
+}
+.rate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.875em;
+  color: var(--q);
+}
+.rate legend {
+  float: left;
+  padding: 0;
+  margin-right: 10px;
+}
+.star {
+  position: relative;
+  font-size: 1.5em;
+  line-height: 1.2;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.star.on {
+  color: var(--a);
+}
+.star input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.star input:focus-visible + span {
+  outline: 2px solid var(--a);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.none {
+  margin-left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}

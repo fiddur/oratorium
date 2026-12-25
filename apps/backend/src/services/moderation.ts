@@ -38,7 +38,7 @@ export interface Filter {
 const versionsFor = ({ db }: Pick<Deps, 'db'>, ids: string[]) => {
   const found = new Map<
     string,
-    { markdown: string; html: string; count: number; first: string; last: string }
+    { markdown: string; html: string; rating: number | null; count: number; first: string; last: string }
   >()
   if (ids.length === 0) return found
 
@@ -71,6 +71,7 @@ const versionsFor = ({ db }: Pick<Deps, 'db'>, ids: string[]) => {
     found.set(row.comment_id, {
       markdown: row.markdown,
       html: row.html,
+      rating: row.rating,
       count: counted?.total ?? 1,
       first: counted?.first ?? row.created_at,
       last: row.created_at,
@@ -139,6 +140,7 @@ export const listForModeration = (deps: Needs, viewer: Account, filter: Filter):
           },
           html: absoluteHtml(version.html, config.public_url),
           excerpt: excerptOf(version.markdown),
+          rating: row.site.ratings ? version.rating : null,
           status: row.comment.status,
           removed: false,
           created_at: row.comment.created_at,

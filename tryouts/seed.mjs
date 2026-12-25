@@ -44,7 +44,7 @@ const maria = await signIn('Maria K')
 const tor = await signIn('T. Nyman')
 
 for (const site of [
-  { id: 'byggvir', name: 'Byggvir', moderation: 'first', owner_ids: [] },
+  { id: 'byggvir', name: 'Byggvir', moderation: 'first', ratings: true, owner_ids: [] },
   { id: 'field-notes', name: 'Field notes', moderation: 'open', owner_ids: [anna.me.id] },
 ]) {
   await call('/api/admin/sites', {
@@ -54,7 +54,7 @@ for (const site of [
   })
 }
 
-const post = (who, site, markdown, parent_id = null) =>
+const post = (who, site, markdown, parent_id = null, rating = null) =>
   call(`/api/sites/${site}/comments`, {
     method: 'POST',
     token: who.token,
@@ -64,10 +64,17 @@ const post = (who, site, markdown, parent_id = null) =>
       page_title: 'A page with comments',
       parent_id,
       markdown,
+      rating,
     },
   })
 
-const first = await post(admin, 'byggvir', 'Made this on Sunday. **Twenty minutes** was enough in my oven.')
+const first = await post(
+  admin,
+  'byggvir',
+  'Made this on Sunday. **Twenty minutes** was enough in my oven.',
+  null,
+  4,
+)
 await call(`/api/comments/${first.id}`, {
   method: 'PUT',
   token: admin.token,

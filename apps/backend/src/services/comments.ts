@@ -1,5 +1,13 @@
-import type { Comment, CommentStatus, DiffPart, Tombstone, Version, VersionInfo } from '@oratorium/shared'
-import type { CommentInput } from '@oratorium/shared/schemas'
+import type {
+  Comment,
+  CommentStatus,
+  DiffPart,
+  RatingSummary,
+  Tombstone,
+  Version,
+  VersionInfo,
+} from '@oratorium/shared'
+import type { CommentEdit, CommentInput } from '@oratorium/shared/schemas'
 import type { SQL } from 'drizzle-orm'
 
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
@@ -76,9 +84,10 @@ interface View {
   viewer: Account | undefined
   moderator: boolean
   owners: Set<string>
+  ratings: boolean
 }
 
-const toComment = ({ deps, viewer, owners, moderator }: View, entry: Entry): Comment => {
+const toComment = ({ deps, viewer, owners, moderator, ratings }: View, entry: Entry): Comment => {
   const mine = viewer?.id === entry.comment.account_id
   const versions = mine || moderator ? entry.version_count : Math.max(entry.public_count, 1)
 
@@ -94,6 +103,7 @@ const toComment = ({ deps, viewer, owners, moderator }: View, entry: Entry): Com
     html: absoluteHtml(entry.latest.html, deps.config.public_url),
     markdown: mine ? entry.latest.markdown : null,
     status: entry.comment.status,
+    rating: ratings ? entry.latest.rating : null,
     tombstone: null,
     created_at: entry.comment.created_at,
     edited_at: versions > 1 ? entry.latest.created_at : null,
@@ -115,6 +125,7 @@ const toTombstone = (entry: Entry): Comment => ({
   html: '',
   markdown: null,
   status: 'visible',
+  rating: null,
   tombstone: stoneOf(entry),
   created_at: entry.comment.created_at,
   edited_at: null,
@@ -129,20 +140,42 @@ export const pageOf = (db: Reader, siteId: string, key: string) =>
     .where(and(eq(page.site_id, siteId), eq(page.key, key)))
     .get()
 
+const summaryOf = (shown: Entry[]): RatingSummary | null => {
+  const latest = new Map(
+    shown.flatMap((entry): [string, number][] =>
+      entry.comment.status === 'visible' && entry.comment.parent_id === null && entry.latest.rating !== null
+        ? [[entry.comment.account_id, entry.latest.rating]]
+        : [],
+    ),
+  )
+  if (latest.size === 0) return null
+
+  const total = [...latest.values()].reduce((sum, rating) => sum + rating, 0)
+
+  return { count: latest.size, average: Math.round((total / latest.size) * 10) / 10 }
+}
+
+export interface Read {
+  comments: Comment[]
+  rating_summary: RatingSummary | null
+}
+
 export const threadOf = (
   deps: Pick<Deps, 'db' | 'config'>,
-  siteId: string,
+  row: SiteRow,
   pageKey: string,
   viewer: Account | undefined,
-): Comment[] => {
+): Read => {
+  const siteId = row.id
   const found = pageOf(deps.db, siteId, pageKey)
-  if (found === undefined) return []
+  if (found === undefined) return { comments: [], rating_summary: null }
 
   const view: View = {
     deps,
     viewer,
     moderator: canModerate(deps.db, siteId, viewer),
     owners: ownerIds(deps.db, siteId),
+    ratings: row.ratings,
   }
   const own =
     viewer === undefined || viewer.blocked_at !== null ? undefined : eq(comment.account_id, viewer.id)
@@ -166,12 +199,14 @@ export const threadOf = (
   ]
   const stones = missing.length === 0 ? [] : entriesWhere(deps.db, inArray(comment.id, missing))
 
-  return [
+  const comments = [
     ...stones.map((entry) => ({ at: entry.comment.created_at, comment: toTombstone(entry) })),
     ...shown.map((entry) => ({ at: entry.comment.created_at, comment: toComment(view, entry) })),
   ]
     .toSorted((a, b) => a.at.localeCompare(b.at))
     .map((entry) => entry.comment)
+
+  return { comments, rating_summary: row.ratings ? summaryOf(shown) : null }
 }
 
 const ensurePage = (db: Reader, at: string, siteId: string, input: CommentInput): string => {
@@ -224,7 +259,7 @@ export interface Written {
 
 const single = (
   deps: Pick<Deps, 'db' | 'config'>,
-  siteId: string,
+  row: SiteRow,
   viewer: Account,
   id: string,
 ): Comment | undefined => {
@@ -232,7 +267,10 @@ const single = (
 
   return entry === undefined
     ? undefined
-    : toComment({ deps, viewer, moderator: false, owners: ownerIds(deps.db, siteId) }, entry)
+    : toComment(
+        { deps, viewer, moderator: false, owners: ownerIds(deps.db, row.id), ratings: row.ratings },
+        entry,
+      )
 }
 
 const onSite = ({ config }: Pick<Deps, 'config'>, row: SiteRow, url: string): boolean => {
@@ -295,6 +333,7 @@ export const createComment = (
         comment_id: id,
         markdown: input.markdown,
         html,
+        rating: parent === undefined && row.ratings ? input.rating : null,
         held: status !== 'visible',
         created_at: at,
       })
@@ -303,7 +342,7 @@ export const createComment = (
     return page_id
   })
 
-  const made = single(deps, row.id, viewer, id)
+  const made = single(deps, row, viewer, id)
 
   return made === undefined ? { error: 'missing' } : { comment: made, page_id: pageId }
 }
@@ -331,13 +370,9 @@ const latestOf = (db: Reader, commentId: string): VersionRow | undefined =>
     .orderBy(sql`${commentVersion.created_at} desc`, sql`rowid desc`)
     .get()
 
-const versionRows = (
-  db: Database,
-  commentId: string,
-  everything: boolean,
-): { id: string; created_at: string }[] =>
+const versionRows = (db: Database, commentId: string, everything: boolean): VersionInfo[] =>
   db
-    .select({ id: commentVersion.id, created_at: commentVersion.created_at })
+    .select({ id: commentVersion.id, created_at: commentVersion.created_at, rating: commentVersion.rating })
     .from(commentVersion)
     .where(
       and(eq(commentVersion.comment_id, commentId), everything ? undefined : eq(commentVersion.held, false)),
@@ -350,11 +385,16 @@ const heldAgain = (db: Database, context: Context, viewer: Account): boolean =>
   context.site.moderation === 'all' &&
   !canModerate(db, context.site.id, viewer)
 
+const starsFor = (context: Context, before: VersionRow | undefined, wanted: CommentEdit['rating']) =>
+  wanted === undefined || context.comment.parent_id !== null || !context.site.ratings
+    ? (before?.rating ?? null)
+    : wanted
+
 export const editComment = (
   deps: Deps,
   context: Context,
   viewer: Account,
-  markdown: string,
+  { markdown, rating }: CommentEdit,
   html: string,
 ): Comment | { error: WriteError } => {
   const { db } = deps
@@ -363,7 +403,10 @@ export const editComment = (
     return { error: 'forbidden' }
   }
 
-  if (latestOf(db, context.comment.id)?.markdown !== markdown) {
+  const before = latestOf(db, context.comment.id)
+  const stars = starsFor(context, before, rating)
+
+  if (before?.markdown !== markdown || before.rating !== stars) {
     if (versionRows(db, context.comment.id, true).length >= MAX_VERSIONS) return { error: 'full' }
 
     const again = heldAgain(db, context, viewer)
@@ -375,6 +418,7 @@ export const editComment = (
           comment_id: context.comment.id,
           markdown,
           html,
+          rating: stars,
           held: again || context.comment.status !== 'visible',
           created_at: deps.now().toISOString(),
         })
@@ -385,7 +429,7 @@ export const editComment = (
     })
   }
 
-  return single(deps, context.site.id, viewer, context.comment.id) ?? { error: 'missing' }
+  return single(deps, context.site, viewer, context.comment.id) ?? { error: 'missing' }
 }
 
 export const removeComment = (
@@ -417,7 +461,7 @@ export const removeComment = (
       .where(eq(comment.id, context.comment.id))
       .run()
     tx.update(commentVersion)
-      .set({ markdown: '', html: '' })
+      .set({ markdown: '', html: '', rating: null })
       .where(eq(commentVersion.comment_id, context.comment.id))
       .run()
   })
@@ -458,7 +502,10 @@ export const versionsOf = (
   const privileged = seesAll(db, context, viewer)
 
   return historyOpen(context, viewer, privileged)
-    ? versionRows(db, context.comment.id, privileged)
+    ? versionRows(db, context.comment.id, privileged).map((row) => ({
+        ...row,
+        rating: context.site.ratings ? row.rating : null,
+      }))
     : undefined
 }
 
@@ -488,6 +535,7 @@ export const versionOf = (
     : {
         id: chosen.id,
         created_at: chosen.created_at,
+        rating: context.site.ratings ? chosen.rating : null,
         html: absoluteHtml(chosen.html, config.public_url),
         diff: shown === undefined || before === undefined ? [] : diffOf(before, shown),
       }

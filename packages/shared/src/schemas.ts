@@ -41,17 +41,22 @@ const originSchema = z
   .max(300)
   .transform((value) => new URL(value).origin)
 
+const ratingSchema = z.number().int().min(1).max(5).nullable()
+
 export const commentInputSchema = z.object({
   page_key: lineSchema(400).pipe(z.string().min(1)),
   page_url: z.url({ protocol: /^https?$/ }).max(2000),
   page_title: lineSchema(300).default(''),
   parent_id: z.string().max(40).nullable().default(null),
   markdown: markdownSchema,
+  rating: ratingSchema.default(null),
 })
 
 export type CommentInput = z.infer<typeof commentInputSchema>
 
-export const commentEditSchema = z.object({ markdown: markdownSchema })
+export const commentEditSchema = z.object({ markdown: markdownSchema, rating: ratingSchema.optional() })
+
+export type CommentEdit = z.infer<typeof commentEditSchema>
 
 export const renderInputSchema = z.object({
   markdown: z
@@ -90,6 +95,7 @@ export const siteInputSchema = z.object({
   origins: z.array(originSchema).min(1).max(20),
   moderation: z.enum(moderationModes),
   notify: z.enum(notifyModes),
+  ratings: z.boolean().optional(),
   owner_ids: z.array(z.string().max(40)).max(50).default([]),
 })
 

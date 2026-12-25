@@ -93,10 +93,11 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
       const viewer = viewerOf(request, deps)
       const thread: Thread = {
         site: { id: row.id, name: row.name },
+        ratings: row.ratings,
         me: viewer === undefined ? null : toMe(config, viewer),
         can_moderate: canModerate(db, row.id, viewer),
         providers: publicProviders(deps),
-        comments: threadOf(deps, row.id, key, viewer),
+        ...threadOf(deps, row, key, viewer),
         source_url: config.source_url,
       }
 
@@ -156,7 +157,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
       return fail(reply, 429, 'rate')
     }
 
-    const saved = editComment(deps, current, viewer, input.markdown, html)
+    const saved = editComment(deps, current, viewer, input, html)
     if ('error' in saved) return fail(reply, STATUS[saved.error], saved.error)
     if (saved.status === 'pending' && current.comment.status === 'visible') {
       void notifyOwners(deps, current.site, current.page.id, saved, () =>

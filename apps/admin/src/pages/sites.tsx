@@ -221,6 +221,8 @@ const problemIn = (id: string, origins: string[] | undefined): string | undefine
     ? 'Give at least one address, one per line, such as https://blog.example.org.'
     : undefined)
 
+const asksStars = (site: Site | undefined): boolean => site?.ratings ?? false
+
 const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
   const [name, setName] = useState(site?.name ?? '')
   const [id, setId] = useState(site?.id ?? '')
@@ -228,6 +230,7 @@ const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
   const [origins, setOrigins] = useState(site?.origins.join('\n') ?? '')
   const [moderation, setModeration] = useState<ModerationMode>(site?.moderation ?? 'first')
   const [notify, setNotify] = useState<NotifyMode>(site?.notify ?? 'held')
+  const [ratings, setRatings] = useState(asksStars(site))
   const [owners, setOwners] = useState<Owner[]>(site?.owners ?? [])
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>()
@@ -237,7 +240,15 @@ const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
     const problem = problemIn(id, parsed)
     if (problem !== undefined) return setFailure(problem)
 
-    const body = { id, name, origins: parsed, moderation, notify, owner_ids: owners.map((owner) => owner.id) }
+    const body = {
+      id,
+      name,
+      origins: parsed,
+      moderation,
+      notify,
+      ratings,
+      owner_ids: owners.map((owner) => owner.id),
+    }
     setBusy(true)
     setFailure(undefined)
     void (
@@ -340,6 +351,19 @@ const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
             {NOTIFY[mode]}
           </label>
         ))}
+      </fieldset>
+
+      <fieldset class="f">
+        <legend>Reviews</legend>
+        <label class="option">
+          <input
+            type="checkbox"
+            checked={ratings}
+            onChange={(event) => setRatings(event.currentTarget.checked)}
+          />
+          Ask for one to five stars with each new comment
+        </label>
+        <small>Replies carry no stars. The page shows the average, counting each person once.</small>
       </fieldset>
 
       <Owners api={api} owners={owners} change={setOwners} />

@@ -69,6 +69,7 @@ const metaOf = (comment: ModerationComment): string =>
     comment.author.email,
     comment.author.blocked ? 'blocked' : null,
     comment.parent_id === null ? null : 'reply',
+    comment.rating === null ? null : `${comment.rating} of 5 stars`,
     editedOf(comment.version_count),
   ]
     .filter((part) => part !== null && part !== undefined)

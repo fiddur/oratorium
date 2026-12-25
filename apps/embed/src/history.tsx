@@ -3,6 +3,7 @@ import type { Comment, Version, VersionInfo } from '@oratorium/shared'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
 import { useShared } from './context.ts'
+import { Stars } from './parts.tsx'
 import { fullTime } from './time.ts'
 
 export const History = ({ comment, onClose }: { comment: Comment; onClose: () => void }) => {
@@ -56,6 +57,9 @@ export const History = ({ comment, onClose }: { comment: Comment; onClose: () =>
                 <li key={version.id}>
                   <button type="button" aria-current={index === chosen} onClick={() => setChosen(index)}>
                     <strong>{labelOf(index)}</strong>
+                    {version.rating !== null && (
+                      <Stars rating={version.rating} label={t.rated(version.rating)} />
+                    )}
                     <span class="quiet">{fullTime(version.created_at, lang)}</span>
                   </button>
                 </li>

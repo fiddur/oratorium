@@ -82,6 +82,7 @@ export const site = sqliteTable('site', {
   origins: text('origins', { mode: 'json' }).$type<string[]>().notNull(),
   moderation: text('moderation', { enum: moderationModes }).notNull(),
   notify: text('notify', { enum: notifyModes }).notNull(),
+  ratings: integer('ratings', { mode: 'boolean' }).notNull().default(false),
   created_at: text('created_at').notNull(),
 })
 
@@ -150,6 +151,7 @@ export const commentVersion = sqliteTable(
       .references(() => comment.id, { onDelete: 'cascade' }),
     markdown: text('markdown').notNull(),
     html: text('html').notNull(),
+    rating: integer('rating'),
     held: integer('held', { mode: 'boolean' }).notNull().default(false),
     created_at: text('created_at').notNull(),
   },

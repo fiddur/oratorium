@@ -30,6 +30,7 @@ const toSite = (db: Database, row: typeof site.$inferSelect): Site => ({
   origins: row.origins,
   moderation: row.moderation,
   notify: row.notify,
+  ratings: row.ratings,
   owners: db
     .select({ id: account.id, name: account.display_name, email: account.email })
     .from(siteOwner)
@@ -71,6 +72,7 @@ export const createSite = (
           origins: input.origins,
           moderation: input.moderation,
           notify: input.notify,
+          ratings: input.ratings ?? false,
           created_at: now().toISOString(),
         })
         .run()
@@ -92,7 +94,13 @@ export const updateSite = ({ db }: Needs, id: string, input: SiteInput): Site | 
 
   db.transaction((tx) => {
     tx.update(site)
-      .set({ name: input.name, origins: input.origins, moderation: input.moderation, notify: input.notify })
+      .set({
+        name: input.name,
+        origins: input.origins,
+        moderation: input.moderation,
+        notify: input.notify,
+        ...(input.ratings === undefined ? {} : { ratings: input.ratings }),
+      })
       .where(eq(site.id, id))
       .run()
     setOwners(tx, id, input.owner_ids)

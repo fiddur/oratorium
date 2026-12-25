@@ -1,8 +1,8 @@
-import type { Comment, Me } from '@oratorium/shared'
+import type { Comment, Me, Thread } from '@oratorium/shared'
 import type { JSX } from 'preact'
 
 import { MARKDOWN_MAX } from '@oratorium/shared'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
 import type { Result } from './api.ts'
 import type { PageInfo, Shared } from './context.ts'
@@ -324,6 +324,73 @@ const useUploads = ({ latest, change, cursor, onProblem }: Uploads) => {
   return { sending, add }
 }
 
+interface RateProps {
+  offered: boolean
+  rating: number | null
+  onRate: (rating: number | null) => void
+}
+
+const ratesStars = (thread: Thread, { editing, parent }: Props): boolean =>
+  thread.ratings && (editing === undefined ? parent === undefined : editing.parent_id === null)
+
+const Rate = ({ offered, rating, onRate }: RateProps) => {
+  const { t, thread } = useShared()
+  const name = useId()
+  if (!offered || thread.me === null) return null
+
+  return (
+    <fieldset class="rate">
+      <legend>{t.rating}</legend>
+      {[1, 2, 3, 4, 5].map((value) => (
+        <label key={value} class={rating !== null && value <= rating ? 'star on' : 'star'}>
+          <input
+            type="radio"
+            name={name}
+            aria-label={t.stars(value)}
+            checked={rating === value}
+            onChange={() => onRate(value)}
+          />
+          <span aria-hidden="true">{rating !== null && value <= rating ? '★' : '☆'}</span>
+        </label>
+      ))}
+      <label class="none">
+        <input type="radio" name={name} checked={rating === null} onChange={() => onRate(null)} />
+        {t.no_rating}
+      </label>
+    </fieldset>
+  )
+}
+
+const starsKey = (key: string): string => `${key}:stars`
+
+const readStars = (key: string): number | null => {
+  try {
+    const kept = Number(localStorage.getItem(starsKey(key)))
+
+    return Number.isInteger(kept) && kept >= 1 && kept <= 5 ? kept : null
+  } catch {
+    return null
+  }
+}
+
+const useStars = (key: string, editing: Comment | undefined) => {
+  const [rating, setRating] = useState(() => (editing === undefined ? readStars(key) : editing.rating))
+
+  const rate = (value: number | null): void => {
+    setRating(value)
+    if (editing !== undefined) return
+
+    try {
+      if (value === null) localStorage.removeItem(starsKey(key))
+      else localStorage.setItem(starsKey(key), String(value))
+    } catch {
+      return
+    }
+  }
+
+  return { rating, rate }
+}
+
 const startOf = ({ editing, mention }: Props): string =>
   editing?.markdown ?? (mention === undefined ? '' : `@${mention} `)
 
@@ -396,6 +463,8 @@ export const Composer = (props: Props) => {
   const [problem, setProblem] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const [dropping, setDropping] = useState(false)
+  const { rating, rate } = useStars(draftKey(page, props), editing)
+  const rates = ratesStars(thread, props)
   const field = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const me = thread.me
@@ -449,9 +518,13 @@ export const Composer = (props: Props) => {
             page_title: page.title,
             parent_id: parent?.id ?? null,
             markdown: text,
+            rating: rates ? rating : null,
           },
         })
-      : api.call<Comment>(`/api/comments/${editing.id}`, { method: 'PUT', json: { markdown: text } })
+      : api.call<Comment>(`/api/comments/${editing.id}`, {
+          method: 'PUT',
+          json: rates ? { markdown: text, rating } : { markdown: text },
+        })
 
   const idle = !busy && sending === 0 && text.trim() !== ''
 
@@ -472,6 +545,7 @@ export const Composer = (props: Props) => {
 
     change('')
     setTab('write')
+    if (editing === undefined) rate(null)
     await reload()
     onDone()
   }
@@ -550,6 +624,8 @@ export const Composer = (props: Props) => {
           }}
         />
       </div>
+
+      <Rate offered={rates} rating={rating} onRate={rate} />
 
       {problem !== undefined && (
         <p class="problem" role="alert">

@@ -82,9 +82,20 @@ const run = async () => {
   )
   await snap('2-preview')
 
+  await page.locator('#write .rate .star').nth(4).click()
   await page.locator('#write .go').click()
   const posted = page.locator('.item', { hasText: `Dark syrup ${stamp}` })
   await posted.waitFor()
+  expect(
+    'the stars show on the comment',
+    await posted.locator('.meta .stars').getAttribute('aria-label'),
+    '5 of 5 stars',
+  )
+  expect(
+    'the page shows the average of what readers see',
+    await page.locator('.head .sum').innerText(),
+    '★ 4.0 of 5 · 1 rating',
+  )
   expect(
     'a first comment waits for approval',
     await posted.locator('.flag').innerText(),

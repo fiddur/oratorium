@@ -38,7 +38,7 @@ const mailFor = (
       ? `A comment on ${row.name} is waiting for approval`
       : `New comment on ${row.name} from ${name}`,
     text: [
-      `${name} wrote on ${where?.title || where?.url || row.name}:`,
+      `${name} wrote on ${where?.title || where?.url || row.name}${made.rating === null ? '' : `, with ${made.rating} of 5 stars`}:`,
       '',
       excerptOf(made.markdown ?? '', 600),
       '',

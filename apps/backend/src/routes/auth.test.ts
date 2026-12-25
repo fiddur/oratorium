@@ -10,8 +10,9 @@ const ISSUER = 'https://id.example.org'
 
 const answer = (body: unknown) => Promise.resolve(Response.json(body))
 
-const fakeProvider = (seen: { token?: URLSearchParams }): typeof fetch =>
-  ((input: string | URL | Request, init?: RequestInit) => {
+const fakeProvider =
+  (seen: { token?: URLSearchParams }): typeof fetch =>
+  (input, init) => {
     const url = String(input instanceof Request ? input.url : input)
 
     if (url === `${ISSUER}/.well-known/openid-configuration`) {
@@ -22,7 +23,7 @@ const fakeProvider = (seen: { token?: URLSearchParams }): typeof fetch =>
       })
     }
     if (url === `${ISSUER}/token`) {
-      seen.token = new URLSearchParams(String(init?.body))
+      seen.token = init?.body instanceof URLSearchParams ? init.body : new URLSearchParams()
 
       return answer({ access_token: 'access' })
     }
@@ -31,7 +32,7 @@ const fakeProvider = (seen: { token?: URLSearchParams }): typeof fetch =>
     }
 
     return Promise.reject(new Error(`unexpected request to ${url}`))
-  }) as typeof fetch
+  }
 
 const withProvider = async () => {
   const seen: { token?: URLSearchParams } = {}
@@ -75,7 +76,7 @@ describe('signing in', () => {
     const { ticket, state } = ticketed.json<{ ticket: string; state: string }>()
 
     const chooser = await app.inject({ url: `/auth/login?state=${state}` })
-    expect(chooser.body).toContain('Continue with\n                  Home SSO')
+    expect(chooser.body).toMatch(/Continue with\s+Home SSO/)
     expect(chooser.body).toContain('Field notes')
 
     const waiting = await app.inject({

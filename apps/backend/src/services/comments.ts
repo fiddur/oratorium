@@ -329,8 +329,9 @@ export const editComment = (
   markdown: string,
 ): Comment | { error: WriteError } => {
   if (viewer.blocked_at !== null) return { error: 'blocked' }
-  if (context.comment.account_id !== viewer.id || context.comment.removed_at !== null)
+  if (context.comment.account_id !== viewer.id || context.comment.removed_at !== null) {
     return { error: 'forbidden' }
+  }
 
   if (latestOf(deps.db, context.comment.id)?.markdown !== markdown) {
     deps.db
@@ -353,8 +354,9 @@ export const removeComment = (
   context: Context,
   viewer: Account,
 ): { error: WriteError } | undefined => {
-  if (context.comment.account_id !== viewer.id || context.comment.removed_at !== null)
+  if (context.comment.account_id !== viewer.id || context.comment.removed_at !== null) {
     return { error: 'forbidden' }
+  }
 
   const { db } = deps
   const replies = countOf(db, comment, eq(comment.parent_id, context.comment.id))

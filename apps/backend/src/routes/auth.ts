@@ -123,8 +123,9 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       if (row === undefined) return page(reply, 400, failedPage('This sign-in link has run out.'))
 
       const chosen = usableProvider(deps, request.params.provider)
-      if (chosen === undefined)
+      if (chosen === undefined) {
         return page(reply, 404, failedPage('That sign-in provider is not offered here.'))
+      }
 
       db.update(login).set({ provider_id: chosen.id }).where(eq(login.state, row.state)).run()
 

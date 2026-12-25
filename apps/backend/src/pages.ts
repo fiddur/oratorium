@@ -135,10 +135,16 @@ export const demoPage = (siteId: string): string =>
             color: #26221b;
             background: #f7f3ea;
           }
+          a {
+            color: #9a5b13;
+          }
           @media (prefers-color-scheme: dark) {
             body {
               color: #ece6d8;
               background: #1b1814;
+            }
+            a {
+              color: #e0a964;
             }
           }
         </style>

@@ -123,7 +123,7 @@ export const avatarFile = (config: Config, accountId: string): string =>
 
 export const storeAvatar = async (deps: Deps, accountId: string, url: string): Promise<void> => {
   try {
-    if (!/^https:\/\//.test(url)) return
+    if (!url.startsWith('https://')) return
 
     const answered = await deps.fetch(url, { signal: AbortSignal.timeout(8000) })
     if (!answered.ok) return

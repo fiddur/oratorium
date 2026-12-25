@@ -1,143 +1,158 @@
-Oratorium Commenting
-====================
+# Oratorium
 
-**Oratorium** is stand-alone commenting service that you could attach by
-including javascript on any page.
+A small comment server you run yourself. One server gives any number of web pages a comment section:
+a Ghost blog, a recipe site, a static page. Readers sign in with a provider you choose (Google,
+Facebook, your own single sign-on) and write in markdown with a live preview and pictures.
 
-This was initially constructed because [Ghost](https://ghost.org/) has no built
-in commenting functionality and I don't want ads funded commenting, nor tie it
-to one specific social platform.
+- One container, one SQLite file, one script tag on the page.
+- Sign-in through OpenID Connect or Facebook Login. One button per provider you switch on.
+- Replies one level deep. Every edit is kept, and readers can open the earlier versions.
+- Per site: publish right away, hold a person's first comment, or hold everything.
+- Site owners approve and hide comments on the page itself. The admin can block a person.
+- The script on the page is about 17 kB compressed and brings no trackers and no cookies.
 
-Commenters must authenticate via the
-[OpenID Connect](https://openid.net/connect/) protocol (supported by
-e.g. Google). (Anonymous commenting removed.)
+## Run it
 
-I'm using this repo to try out architectures and language solutions. It will
-contain more than one implementation of the backend. Currently, a monolithic
-Node.js version is the only one.
+```yaml
+services:
+  oratorium:
+    image: ghcr.io/fiddur/oratorium:main
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - ./data:/data
+```
 
-Backend uses event sourcing, jwt access tokens and openid connect
-authentication protocol. See more in [HACKING.md](./HACKING.md).
-
-Frontend setup
---------------
+Put the address people will use in `.env` (see `.env.example`), start it, and put it behind a proxy that
+speaks HTTPS:
 
 ```bash
-cd client
-yarn install ; or npm install
+echo 'PUBLIC_URL=https://comments.example.org' > .env
 ```
 
-Link the client directory so it is reachable from your frontend (in https if
-that's what your frontend uses). In Ghost (blog), I've added this for the post
-page (linking the clients directory into the theme's assets):
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose logs oratorium | grep 'No admin yet'
+```
+
+The last command prints a one-time setup link. Open it, add your first sign-in provider, and sign in
+through it: that makes you the admin. Then add a site under **Sites** and copy its embed code.
+
+## What it stores, and where
+
+Everything lives in the one folder mounted at `/data`:
+
+| Path                       | What it is                                                                  |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `oratorium.sqlite`         | Sites, people, comments with all their versions, provider settings.         |
+| `oratorium.sqlite-wal/shm` | SQLite's write-ahead files. They belong to the database; keep them with it. |
+| `images/`                  | Pictures people added to comments, one file each (`.webp` or `.svg`).       |
+| `avatars/`                 | A small copy of each person's profile picture.                              |
+| `setup-token`              | The one-time setup secret. Useless once an admin exists.                    |
+
+Pictures are files, not rows: the database only keeps who uploaded each one, its type and its size.
+That keeps the database small and quick to copy. To back up, copy the whole folder while the container
+is stopped, or take the database with `sqlite3 data/oratorium.sqlite ".backup backup.sqlite"` and copy
+`images/` and `avatars/` beside it.
+
+Each person may store 100 MB of pictures (`IMAGE_QUOTA_MB`).
+
+## Put comments on a page
 
 ```html
-<link href="{{asset "comments/comments.css"}}" rel="stylesheet" />
-
-...
-
-<div class="comments" id="comments"></div>
-<script src="{{asset "comments/node_modules/markdown/lib/markdown.js"}}"></script>
-<script src="{{asset "comments/node_modules/preact/dist/preact.dev.js"}}"></script>
-<script src="{{asset "comments/client.js"}}"></script>
-<script>
-  SomeComments('https://fredrik.liljegren.org/comments')
-    .comments('{{id}}')
-    .mount(document.getElementById('comments'))
-</script>
-</script>
+<div id="oratorium"></div>
+<script
+  async
+  src="https://comments.example.org/embed.js"
+  data-site="my-site"
+  data-page="YOUR-PAGE-ID"
+></script>
 ```
 
-Naturally, you might want to use non-dev preact etc in a production environment.
+`data-page` is your own lasting ID for the page. Leave it out to use the page's canonical address. The
+comments take the page's font, text colour and link colour; set `--oratorium-accent`,
+`--oratorium-surface` or `--oratorium-radius` on `#oratorium` to change them. The wording follows the
+page's `lang` (English and Swedish so far).
 
-Server setup
-------------
+**Ghost:** put the snippet in the theme's `post.hbs`, inside `{{#post}}`, with
+`data-page="ghost-{{comment_id}}"`, and switch Ghost's own comments off.
 
-1. Setup [EventStore](https://eventstore.org/).
-2. See respective server for setup instructions.
-   - [Node.js monolithic service](./backends/nodejs-monolith).
+The site's page in the admin lists the addresses that may show its comments. Pages anywhere else are
+refused, and a sign-in made on one address cannot be used from another.
 
-Work in progress
-----------------
+## How people sign in
 
-This is a hobby project, getting just occational focus when I have time over.
-It does work for my purposes, but there's much wanting.
+Add providers under **Sign-in providers**. Google, Microsoft, GitLab, Keycloak, Authentik and anything
+else that speaks OpenID Connect work from their issuer address; Facebook has its own kind. Each provider
+needs the redirect address shown on its page registered on the provider's side.
 
-Todo:
+Signing in opens a small window on the comment server and hands the session back to the page that
+asked, so nothing depends on third-party cookies. A person's name and picture are shown with their
+comments. Their email address is only shown to the admin.
 
-- Check identity async - get user identity from `/users/me` endpoint to
-  pre-show already logged in user picture.
-- Subscription - add anyone commenting as subscriber. Make endpoint to
-  unsubscribe from page. Need page url to ID relation.
-- Delete comment - authenticated user deleting her own comment, site admin
-  deleting any comment. (includes adding site admin)
-- User separation
-  - Keep users separate in client
-  - Return list of users in get comments `{ comments, users }`
-- User overview
-  - GDPR compliant
-  - Delete Me function
-- Backends in other languages/styles
-  - Python
-  - Golang
-  - Haskell
-  - Typescript
-  - Microservice node.js - one service per endpoint, fat read sides
-  - Serverless kubernetes/istio/...
-- Comment voting
-  - Default quality 1
-  - Vote up / down
-  - hide/show bad (quality < 0) comments
-- Reputation
-  - Gather votes on user's all comments
-  - Make reputation affect votes, or affect default comment quality?
+## Who can do what
 
-Architecture
-------------
+| Role       | Can                                                                                 |
+| ---------- | ----------------------------------------------------------------------------------- |
+| Commenter  | Write, reply, edit and delete their own comments, change their shown name.          |
+| Site owner | Approve, hide and show comments on their sites, on the page or in the queue.        |
+| Admin      | Everything: sites, providers, people, blocking and unblocking, making others admin. |
 
-### Models
+A hidden comment disappears for readers but stays visible to its author, marked as hidden. A blocked
+person can still read and sign in but cannot write, edit or upload.
 
-#### Site
+## What it does with what people write
 
-#### Page
+- Markdown is turned into HTML on the server only, then cleaned with DOMPurify against a short list of
+  allowed tags. Typed HTML is shown as text. Links get `rel="nofollow ugc"`.
+- Pictures can only be ones uploaded here. Photos are re-encoded to WebP, which also drops location
+  data. SVG drawings are allowed: scripts, event handlers, links and outside references are removed
+  with DOMPurify when they are uploaded, and they are served with a policy that forbids scripts.
 
-#### User
+## Settings
 
-Using no internal ID, the user is identified by `sub` and `iss`, due to how OpenID Connect works.
+| Variable         | Default                 | Meaning                                                       |
+| ---------------- | ----------------------- | ------------------------------------------------------------- |
+| `PUBLIC_URL`     | `http://localhost:3000` | The server's own address.                                     |
+| `DATA_DIR`       | `/data` in the image    | Where everything is stored.                                   |
+| `PORT`           | `3000`                  | Port to listen on.                                            |
+| `SMTP_URL`       | none                    | Mail server for notices to site owners.                       |
+| `MAIL_FROM`      | `no-reply@` your host   | Sender of those notices.                                      |
+| `IMAGE_QUOTA_MB` | `100`                   | Room for pictures per person.                                 |
+| `SOURCE_URL`     | this repository         | Where the source link points.                                 |
+| `DEV_LOGIN`      | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use. |
 
-#### Comment
+## Develop
 
-### Endpoints
+Node 24 (22.18 or later works) and pnpm.
 
-### Events
+```bash
+pnpm install
+```
 
-### Data flow
+```bash
+pnpm build
+```
 
-Changelog
----------
+```bash
+DEV_LOGIN=1 pnpm dev:backend
+```
 
-### 1.0.0
+```bash
+node tryouts/seed.mjs http://localhost:3000 "$(cat apps/backend/data/setup-token)"
+```
 
-Forking off of my old [Some Comments](https://github.com/fiddur/some-comments),
-making some new proof-of-concept backends, using event sourcing with
-[EventStore](https://eventstore.org/) as backend.
+Then open `http://localhost:3000/demo` and `http://localhost:3000/admin/`. The test sign-in asks for a
+name; `Fredrik` is the admin the seed made and `Anna Lind` owns one site.
 
-Yes, I know that this is more cumbersome to quickly setup than just using
-sqlite, but using event sourcing is a relevant part of the architectural PoCs
-I'm making.
+`pnpm check` and `pnpm test` run the type checks, the linter and the tests. Changes go to the `develop`
+branch as pull requests; `main` is what the published image is built from.
 
-License ([GNU AGPLv3](http://www.gnu.org/licenses/agpl-3.0.html))
------------------------------------------------------------------
+## Licence
 
-Copyright (C) 2021 Fredrik Liljegren <fredrik@liljegren.org>
-
-Oratorium is free software: you can redistribute it and/or modify it under the
-terms of the GNU Affero General Public License as published by the Free
-Software Foundation, either version 3 of the License, or (at your option) any
-later version.
-
-This program is distributed in the hope that it will be useful, but WITHOUT ANY
-WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
-
-See COPYING.
+AGPL-3.0-or-later. If you run a changed copy for others, give them its source: set `SOURCE_URL`.

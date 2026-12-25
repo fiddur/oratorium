@@ -1,14 +1,6 @@
 import { z } from 'zod'
 
-import {
-  commentStatuses,
-  MARKDOWN_MAX,
-  moderationModes,
-  notifyModes,
-  providerKinds,
-  roles,
-  SLUG_RE,
-} from './constants.ts'
+import { MARKDOWN_MAX, moderationModes, notifyModes, providerKinds, roles, SLUG_RE } from './constants.ts'
 
 const slugSchema = z.string().regex(SLUG_RE)
 
@@ -17,7 +9,7 @@ const markdownSchema = z.string().trim().min(1).max(MARKDOWN_MAX)
 const originSchema = z
   .url({ protocol: /^https?$/ })
   .max(300)
-  .transform((value) => new URL(value).origin)
+  .transform((value) => (/^https?:\/\/[^/?#@]+/i.exec(value)?.[0] ?? value).toLowerCase())
 
 export const commentInputSchema = z.object({
   page_key: z.string().trim().min(1).max(400),

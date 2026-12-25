@@ -1,21 +1,34 @@
 {
   "name": "oratorium",
-  "description": "Oratorium Commenting system",
-  "version": "1.0.0",
-  "main": "index.js",
-  "author": "fredrik@liljegren.org",
-  "license": "AGPL-V3",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A self-hosted comment server that adds a comment section to any web page",
+  "keywords": [
+    "comments",
+    "oidc",
+    "self-hosted"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "author": "Fredrik Liljegren <fredrik@liljegren.org>",
+  "type": "module",
+  "scripts": {
+    "dev:backend": "pnpm --filter oratorium-backend dev",
+    "dev:admin": "pnpm --filter oratorium-admin dev",
+    "dev:embed": "pnpm --filter oratorium-embed dev",
+    "build": "pnpm -r --if-present build",
+    "test": "pnpm -r --if-present test",
+    "check": "oxfmt --check . && pnpm -r --if-present check",
+    "fix": "oxfmt . && oxlint -c .oxlintrc.json --fix"
+  },
   "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "^4.32.0",
-    "@typescript-eslint/parser": "^4.32.0",
-    "eslint": "^7.32.0",
-    "eslint-config-airbnb": "^18.0.1",
-    "eslint-config-prettier": "^8.3.0",
-    "eslint-plugin-import": "^2.20.0",
-    "eslint-plugin-jsx-a11y": "^6.2.3",
-    "eslint-plugin-prettier": "^4.0.0",
-    "eslint-plugin-react": "^7.17.0",
-    "prettier": "^2.4.1",
-    "typescript": "^4.4.3"
-  }
+    "@tsconfig/node24": "^24.0.5",
+    "oxfmt": "^0",
+    "oxlint": "^1",
+    "oxlint-tsgolint": "^7.0.2001",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "packageManager": "pnpm@10.28.0"
 }

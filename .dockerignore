@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+.git
+.gitignore
+**/dist
+**/coverage
+**/*.log
+**/*.test.ts
+**/*.test.tsx
+**/data
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.md
+docs
+tryouts

@@ -1,0 +1,172 @@
+import type { commentStatuses, moderationModes, notifyModes, providerKinds, roles } from './constants.ts'
+
+export type ModerationMode = (typeof moderationModes)[number]
+
+export type NotifyMode = (typeof notifyModes)[number]
+
+export type ProviderKind = (typeof providerKinds)[number]
+
+export type CommentStatus = (typeof commentStatuses)[number]
+
+export type Role = (typeof roles)[number]
+
+export type Tombstone = 'removed' | 'hidden' | 'held'
+
+export interface Author {
+  id: string
+  name: string
+  avatar_url: string | null
+  owner: boolean
+}
+
+export interface Comment {
+  id: string
+  parent_id: string | null
+  author: Author | null
+  html: string
+  markdown: string | null
+  status: CommentStatus
+  tombstone: Tombstone | null
+  created_at: string
+  edited_at: string | null
+  version_count: number
+  mine: boolean
+}
+
+export interface Me {
+  id: string
+  name: string
+  avatar_url: string | null
+  role: Role
+  blocked: boolean
+}
+
+export interface PublicProvider {
+  id: string
+  kind: ProviderKind
+  label: string
+}
+
+export interface Thread {
+  site: { id: string; name: string }
+  me: Me | null
+  can_moderate: boolean
+  providers: PublicProvider[]
+  comments: Comment[]
+  source_url: string
+}
+
+export interface DiffPart {
+  op: 'same' | 'added' | 'removed'
+  text: string
+}
+
+export interface VersionInfo {
+  id: string
+  created_at: string
+}
+
+export interface Version extends VersionInfo {
+  html: string
+  diff: DiffPart[]
+}
+
+export interface Session {
+  token: string
+  me: Me
+}
+
+export interface Owner {
+  id: string
+  name: string
+  email: string | null
+}
+
+export interface Site {
+  id: string
+  name: string
+  origins: string[]
+  moderation: ModerationMode
+  notify: NotifyMode
+  owners: Owner[]
+  comment_count: number
+  pending_count: number
+}
+
+export interface Provider {
+  id: string
+  kind: ProviderKind
+  label: string
+  issuer: string | null
+  client_id: string
+  has_secret: boolean
+  scopes: string
+  enabled: boolean
+  redirect_uri: string
+}
+
+export interface Person {
+  id: string
+  name: string
+  email: string | null
+  avatar_url: string | null
+  role: Role
+  providers: string[]
+  comment_count: number
+  blocked_at: string | null
+  blocked_note: string | null
+  created_at: string
+  last_seen_at: string | null
+  owner_of: string[]
+}
+
+export interface ModerationComment {
+  id: string
+  site: { id: string; name: string }
+  page: { url: string; title: string }
+  parent_id: string | null
+  author: { id: string; name: string; avatar_url: string | null; blocked: boolean; email: string | null }
+  html: string
+  excerpt: string
+  status: CommentStatus
+  removed: boolean
+  created_at: string
+  edited_at: string | null
+  version_count: number
+}
+
+export interface ModerationList {
+  comments: ModerationComment[]
+  sites: { id: string; name: string }[]
+  pending_count: number
+}
+
+export interface AdminMe {
+  me: Me | null
+  owner_of: { id: string; name: string }[]
+  setup_open: boolean
+  dev_login: boolean
+  providers: PublicProvider[]
+}
+
+export interface ServerInfo {
+  public_url: string
+  build: string
+  mail: boolean
+  image_count: number
+  image_bytes: number
+  database_bytes: number
+  source_url: string
+}
+
+export {
+  commentStatuses,
+  MARKDOWN_MAX,
+  moderationModes,
+  NAME_UNSAFE,
+  notifyModes,
+  providerKinds,
+  RESERVED_IDS,
+  roles,
+  SLUG_RE,
+} from './constants.ts'

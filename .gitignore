@@ -1,5 +1,13 @@
-/build
-/data/comments.db
-/config.js
+.env
+.env.*
+!.env.example
 node_modules
-*~
+dist/
+coverage/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.idea
+.vscode
+*.swp

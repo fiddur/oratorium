@@ -389,7 +389,7 @@ const Client = ({ draft, set, provider, usual }: PartProps & { usual: string }) 
       />
       <small id="p-scopes-help">
         Leave empty for the usual, <code>{usual}</code>. Name and picture are shown with comments. The email
-        address is only used for notices and is never shown.
+        address is only used for notices and is shown to nobody but the admin.
       </small>
     </div>
   </>
@@ -425,7 +425,7 @@ const Ending = ({ api, provider, tell, removed, busy }: EndProps & { busy: boole
       </div>
       <Remove
         what="provider"
-        warning={`Remove ${provider.label}? The people who used it keep their comments, but they can no longer sign in.`}
+        warning={`Remove ${provider.label}? The people who used it keep their comments, but they can no longer sign in. If you sign in through it yourself, add another way in first.`}
         remove={() =>
           api
             .remove(`/api/admin/providers/${encodeURIComponent(provider.id)}`)

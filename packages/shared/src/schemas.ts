@@ -18,9 +18,20 @@ const slugSchema = z
 
 const STRAY = /[^\P{Cc}\n\t]/gu
 
-const tidy = (value: string): string => value.replaceAll('\r\n', '\n').replaceAll(STRAY, '')
+const tidy = (value: string): string => value.replaceAll(/\r\n?/g, '\n').replaceAll(STRAY, '')
 
-const markdownSchema = z.string().max(MARKDOWN_MAX).transform(tidy).pipe(z.string().trim().min(1))
+const edges = (value: string): string => {
+  const body = value.trimEnd()
+  const first = body.length - body.trimStart().length
+
+  return body.slice(body.lastIndexOf('\n', first) + 1)
+}
+
+const markdownSchema = z
+  .string()
+  .max(MARKDOWN_MAX)
+  .transform((value) => edges(tidy(value)))
+  .pipe(z.string().min(1))
 
 const lineSchema = (max: number) =>
   z
@@ -45,7 +56,12 @@ export type CommentInput = z.infer<typeof commentInputSchema>
 
 export const commentEditSchema = z.object({ markdown: markdownSchema })
 
-export const renderInputSchema = z.object({ markdown: z.string().max(MARKDOWN_MAX).transform(tidy) })
+export const renderInputSchema = z.object({
+  markdown: z
+    .string()
+    .max(MARKDOWN_MAX)
+    .transform((value) => edges(tidy(value))),
+})
 
 export const profileInputSchema = z.object({
   display_name: z

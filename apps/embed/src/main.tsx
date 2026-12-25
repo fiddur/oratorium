@@ -4,6 +4,7 @@ import { createApi } from './api.ts'
 import { App } from './app.tsx'
 import { stringsFor } from './strings.ts'
 import css from './style.css?inline'
+import { localeOf } from './time.ts'
 
 const channels = (colour: string): number[] => (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
 
@@ -47,7 +48,7 @@ const mount = (script: HTMLScriptElement, target: Element): void => {
 
   const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href
   const url = canonical ?? `${location.origin}${location.pathname}`
-  const lang = script.dataset.lang || document.documentElement.lang || navigator.language || 'en'
+  const lang = localeOf(script.dataset.lang || document.documentElement.lang || navigator.language)
   const style = document.createElement('style')
   style.textContent = theme(target) + css
   const root = target.attachShadow({ mode: 'open' })
@@ -57,7 +58,7 @@ const mount = (script: HTMLScriptElement, target: Element): void => {
   render(
     <App
       api={createApi(new URL(script.src).origin)}
-      page={{ site, key: script.dataset.page || url, url, title: document.title }}
+      page={{ site, key: script.dataset.page?.trim() || url, url, title: document.title }}
       t={stringsFor(lang)}
       lang={lang}
       root={root}

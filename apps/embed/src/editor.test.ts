@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import { insert, link, prefixLines, wrap } from './editor.ts'
 import { stringsFor } from './strings.ts'
-import { relativeTime } from './time.ts'
+import { fullTime, localeOf, relativeTime } from './time.ts'
 
 describe('editor', () => {
   test('wraps the selection and keeps it selected', () => {
@@ -48,5 +48,17 @@ describe('wording', () => {
     expect(relativeTime('2026-12-25T09:00:00Z', 'en', now)).toBe('3 hours ago')
     expect(relativeTime('2026-12-24T10:00:00Z', 'en', now)).toBe('yesterday')
     expect(relativeTime('2026-10-01T10:00:00Z', 'en', now)).toMatch(/Oct 1, 2026/)
+  })
+})
+
+describe('language of the page', () => {
+  test('a tag the browser does not accept falls back instead of breaking the list', () => {
+    expect(localeOf('sv')).toBe('sv')
+    expect(localeOf('sv_SE')).toBe('sv-SE')
+    expect(localeOf('en-')).toBe('en')
+    expect(localeOf('x')).toBe('en')
+    expect(localeOf('')).toBe('en')
+    expect(() => relativeTime('2026-12-01T10:00:00Z', localeOf('en_US'))).not.toThrow()
+    expect(() => fullTime('2026-12-01T10:00:00Z', localeOf('not a language'))).not.toThrow()
   })
 })

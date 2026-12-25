@@ -87,7 +87,9 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     (request, reply) => {
       const row = siteOf(db, request.params.site)
       const key = textOf(request.query.page)
-      if (row === undefined || key === undefined) return fail(reply, 404, 'not_found')
+        ?.replaceAll(/\p{Cc}/gu, ' ')
+        .trim()
+      if (row === undefined || key === undefined || key === '') return fail(reply, 404, 'not_found')
       if (!originOk(request, deps, row)) return fail(reply, 403, 'origin')
 
       const viewer = viewerOf(request, deps)

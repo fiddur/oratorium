@@ -20,3 +20,11 @@ export const relativeTime = (iso: string, lang: string, now: number = Date.now()
 
 export const fullTime = (iso: string, lang: string): string =>
   new Date(iso).toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+export const localeOf = (wanted: string): string => {
+  try {
+    return Intl.getCanonicalLocales(wanted.replaceAll('_', '-'))[0] ?? 'en'
+  } catch {
+    return 'en'
+  }
+}

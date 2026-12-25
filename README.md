@@ -173,10 +173,12 @@ on a page is also a way to tell one's followers about that page.
   they disappear when deleted there. Only public and unlisted replies are read; pictures are not
   copied.
 - A reply written on another server than the one the post is on is fetched from that other server
-  before it is shown, so a server cannot put words in the mouth of someone elsewhere. Replies from
-  servers that refuse such requests ("authorized fetch") are left out; one that cannot be confirmed
-  yet, because its server is away or the reply it answers has not arrived, is tried again after ten
-  minutes, an hour and then daily. Whether such a reply was deleted is also asked of its own server.
+  before it is shown, so a server cannot put words in the mouth of someone elsewhere. Many servers,
+  mastodon.social among them, refuse some of these requests when they are not signed; those are asked
+  through their public Mastodon API instead, and only a server that refuses both has its replies left
+  out. One that cannot be confirmed yet, because its server is away or the reply it answers has not arrived, is tried again after ten
+  minutes, an hour and then daily. Whether such a reply was deleted is also asked of its own server,
+  even while the server the post is on keeps listing it.
 - Replies to the posts of a blocked person are not read.
 - At most 200 replies are kept under one post and 500 a day are taken from one server. A server may
   list fewer than 200: Mastodon lists at most 60 replies, 20 levels deep, to a reader without a

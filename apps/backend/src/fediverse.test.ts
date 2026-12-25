@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, test, vi } from 'vitest'
 
 import type { Deps } from './deps.ts'
+import type { Memory } from './services/fedi-replies.ts'
 
 import { fediLink, fediStatus, identity, comment as stored } from './db/schema.ts'
 import { checkReplies, createMemory, nextCheck, textOfHtml } from './services/fedi-replies.ts'
@@ -132,7 +133,7 @@ const setup = async (site: Record<string, unknown> = {}, overrides: Partial<Deps
   }
 
   const memory = createMemory()
-  const read = () => checkReplies(made.deps, () => true, memory)
+  const read = (using: Memory = memory) => checkReplies(made.deps, () => true, using)
 
   const queue = async (status: string) =>
     (
@@ -344,6 +345,64 @@ describe('what a server or a stranger cannot do with sign-in', () => {
         .map((row) => row.access_token),
     ).toEqual(['tok-mallory'])
     expect((await thread(mallory)).me?.fediverse?.handle).toBe('mallory@example.social')
+  })
+
+  test('disconnecting while a connect with the same token waits keeps that token alive', async () => {
+    const { app, deps, fedi, person, through, choose, thread } = await setup()
+    const maria = person('Maria')
+    const handedBack = () => fedi.asked.filter((line) => line === 'POST social.example/oauth/revoke')
+    await through('maria', 'social.example', maria)
+
+    const { ticket, state } = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/tickets',
+        headers: maria.headers,
+        payload: { site_id: 'blog', connect: true },
+      })
+    ).json<{ ticket: string; state: string }>()
+    await app.inject({
+      method: 'POST',
+      url: '/auth/start/mastodon',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ state, server: 'social.example' }).toString(),
+    })
+    const back = await app.inject({ url: `/auth/mastodon/callback?state=${state}&code=maria` })
+    const nonce = /name="nonce" value="([^"]+)"/.exec(back.body)?.[1] ?? ''
+
+    await app.inject({ method: 'DELETE', url: '/api/me/fediverse', headers: maria.headers })
+    expect(deps.db.select().from(fediLink).all()).toHaveLength(0)
+    expect(handedBack()).toHaveLength(0)
+
+    const agreed = await choose(state, nonce, 'yes')
+    const code = /data-pass="[^."]+\.([^"]+)"/.exec(agreed.body)?.[1] ?? ''
+    await app.inject({
+      method: 'POST',
+      url: '/api/auth/claim',
+      headers: maria.headers,
+      payload: { ticket, code },
+    })
+    expect((await thread(maria)).me?.fediverse?.handle).toBe('maria@example.social')
+    expect(handedBack()).toHaveLength(0)
+
+    await app.inject({ method: 'DELETE', url: '/api/me/fediverse', headers: maria.headers })
+    expect(handedBack()).toHaveLength(1)
+  })
+
+  test('a token that is replaced is handed back, waiting or in use', async () => {
+    const { app, fedi, person, through } = await setup()
+    const maria = person('Maria')
+    const handedBack = () => fedi.asked.filter((line) => line === 'POST social.example/oauth/revoke')
+
+    const first = await through('one', 'social.example', maria, maria, 'wait')
+    expect(handedBack()).toHaveLength(0)
+    await app.inject({ url: `/auth/mastodon/callback?state=${first.state}&code=two` })
+    await settled(() => expect(handedBack()).toHaveLength(1))
+
+    await through('three', 'social.example', maria)
+    expect(handedBack()).toHaveLength(1)
+    await through('four', 'social.example', maria)
+    await settled(() => expect(handedBack()).toHaveLength(2))
   })
 
   test('turning a connect down leaves a token that is in use alone', async () => {
@@ -676,6 +735,17 @@ describe('replies from the fediverse', () => {
       inReplyTo: 'https://social.example/statuses/s1',
       content: '<p>Someone else’s</p>',
     })
+    fedi.origin.set('https://third.example/users/erik', {
+      id: 'https://third.example/users/erik',
+      preferredUsername: 'erik',
+    })
+    const renamed = fedi.reply('r7', 'erik', '<p>Under another name</p>')
+    fedi.origin.set('https://elsewhere.example/statuses/r7', {
+      id: 'https://elsewhere.example/statuses/r8',
+      attributedTo: 'https://elsewhere.example/users/erik',
+      inReplyTo: 'https://social.example/statuses/s1',
+      content: '<p>Under another name</p>',
+    })
     const nested = fedi.reply('r5', 'frida', '<p>Answering Erik</p>')
     fedi.origin.set('https://elsewhere.example/statuses/r5', {
       id: 'https://elsewhere.example/statuses/r5',
@@ -695,7 +765,7 @@ describe('replies from the fediverse', () => {
         url: 'https://social.example/@gun',
       },
     }
-    fedi.replies.set('s1', [changed, invented, borrowed, misnamed, nested, local])
+    fedi.replies.set('s1', [changed, invented, borrowed, misnamed, renamed, nested, local])
     later(3 * 60_000)
     await read()
 
@@ -986,6 +1056,240 @@ describe('replies from the fediverse', () => {
     await read()
     expect(await queue('pending')).toHaveLength(0)
     expect(await queue('hidden')).toHaveLength(1)
+  })
+
+  test('are shown when their server refuses unsigned requests but answers its own API', async () => {
+    for (const refusal of ['refuses_actors', 'refuses_documents'] as const) {
+      const { fedi, signIn, post, thread, later, read, sent } = await setup()
+      const anna = await signIn('anna')
+      await post(anna, 'Top')
+      await sent(1)
+      fedi.state[refusal] = true
+
+      const told = fedi.reply('r1', 'erik', '<p>What Erik wrote</p>')
+      const elsewhere = fedi.reply('r2', 'erik', '<p>About something else</p>')
+      fedi.origin.set('https://elsewhere.example/statuses/r2', {
+        ...fedi.origin.get('https://elsewhere.example/statuses/r2'),
+        inReplyTo: 'https://elsewhere.example/statuses/other',
+      })
+      const renamed = fedi.reply('r3', 'erik', '<p>Under another address</p>')
+      fedi.origin.set('https://elsewhere.example/statuses/r3', {
+        ...fedi.origin.get('https://elsewhere.example/statuses/r3'),
+        id: 'https://elsewhere.example/statuses/r9',
+      })
+      const invented = fedi.reply('r4', 'erik', '<p>Never written</p>')
+      fedi.origin.delete('https://elsewhere.example/statuses/r4')
+      fedi.replies.set('s1', [
+        { ...told, content: '<p>What the relay says</p>' },
+        elsewhere,
+        renamed,
+        invented,
+      ])
+      later(3 * 60_000)
+      await read()
+
+      const brought = (await thread()).comments.slice(1)
+      expect(brought.map((entry) => entry.html)).toEqual(['<p>What Erik wrote</p>'])
+      expect(brought[0]?.author).toMatchObject({ name: 'Erik', url: 'https://elsewhere.example/@erik' })
+      expect(brought[0]?.fediverse_url).toBe('https://elsewhere.example/@erik/r1')
+
+      fedi.replies.set('s1', [])
+      later(6 * 60_000)
+      await read()
+      expect((await thread()).comments).toHaveLength(2)
+
+      fedi.withdraw('r1')
+      later(6 * 60_000)
+      await read()
+      expect((await thread()).comments).toHaveLength(1)
+    }
+  })
+
+  test('go when their own server says so, also while another keeps listing them, and not for an error', async () => {
+    const { fedi, signIn, post, thread, later, read, sent } = await setup()
+    const anna = await signIn('anna')
+    await post(anna, 'Top')
+    await sent(1)
+    fedi.replies.set('s1', [
+      { ...fedi.reply('r1', 'erik', '<p>Soon gone</p>'), url: 'https://elsewhere.example/@mallory/bait' },
+    ])
+    later(3 * 60_000)
+    await read()
+    expect((await thread()).comments[1]?.fediverse_url).toBe('https://elsewhere.example/@erik/r1')
+
+    fedi.state.origin_down = true
+    later(6 * 60_000)
+    await read()
+    fedi.replies.set('s1', [])
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(2)
+
+    fedi.state.origin_down = false
+    fedi.replies.set('s1', [fedi.reply('r1', 'erik', '<p>Soon gone</p>')])
+    fedi.withdraw('r1')
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(1)
+  })
+
+  test('on one server cannot use up what is read from another', async () => {
+    const { deps, fedi, signIn, post, thread, later, read, sent } = await setup()
+    const mallory = await signIn('mallory', 'evil.example')
+    const anna = await signIn('anna')
+    const lost = (post_id: string) =>
+      Array.from({ length: 20 }, (_, index) => {
+        const made = fedi.reply(`${post_id}x${index}`, 'erik', '<p>Never written</p>')
+        fedi.origin.delete(`https://elsewhere.example/statuses/${post_id}x${index}`)
+
+        return made
+      })
+    for (const count of [1, 2, 3, 4, 5, 6]) {
+      await post(mallory, `Bait ${count}`)
+      await sent(count)
+      fedi.replies.set(`s${count}`, lost(`s${count}`))
+    }
+    const local = {
+      ...fedi.reply('near', 'gun', '<p>From the same server</p>'),
+      uri: 'https://evil.example/statuses/near',
+      url: 'https://evil.example/@gun/near',
+      account: { id: 'u-gun', username: 'gun', acct: 'gun', url: 'https://evil.example/@gun' },
+    }
+    fedi.replies.set('s6', [...lost('s6'), local])
+    later(1000)
+    await post(anna, 'Top')
+    await sent(7)
+    const kind = fedi.reply('kind', 'frida', '<p>Kind words</p>')
+    fedi.origin.set('https://elsewhere.example/statuses/kind', {
+      ...fedi.origin.get('https://elsewhere.example/statuses/kind'),
+      inReplyTo: 'https://social.example/statuses/s7',
+    })
+    fedi.replies.set('s7', [kind])
+
+    const due = () =>
+      deps.db
+        .select()
+        .from(fediStatus)
+        .where(eq(fediStatus.kind, 'posted'))
+        .all()
+        .filter((row) => Date.parse(row.next_check_at ?? '') <= deps.now().getTime())
+        .map((row) => row.status_id)
+    const fetchedFor = (id: string) =>
+      fedi.asked.filter((line) => line.startsWith(`GET elsewhere.example/statuses/${id}x`)).length
+
+    later(3 * 60_000)
+    await read()
+    expect([1, 2, 3, 4, 5, 6].map((count) => fetchedFor(`s${count}`))).toEqual([12, 12, 12, 12, 12, 0])
+    expect((await thread()).comments.map((entry) => entry.html)).toEqual(
+      expect.arrayContaining(['<p>Kind words</p>', '<p>From the same server</p>']),
+    )
+    expect(due()).toEqual(['s6'])
+
+    await read()
+    expect(fetchedFor('s6')).toBe(12)
+    expect(due()).toEqual([])
+  })
+
+  test('that are new come before edits, however often those change', async () => {
+    const { fedi, signIn, post, thread, later, read, sent } = await setup()
+    const anna = await signIn('anna')
+    await post(anna, 'Top')
+    await sent(1)
+    const restless = (edited_at: string | null) =>
+      Array.from({ length: 12 }, (_, index) =>
+        fedi.reply(`r${index}`, 'erik', `<p>Number ${index}</p>`, { edited_at }),
+      )
+    fedi.replies.set('s1', restless(null))
+    later(3 * 60_000)
+    await read()
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(13)
+
+    fedi.replies.set('s1', [
+      ...restless('2026-12-22T13:00:00.000Z'),
+      fedi.reply('new', 'frida', '<p>New here</p>'),
+    ])
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments.map((entry) => entry.html)).toContain('<p>New here</p>')
+  })
+
+  test('of a blocked person cost nothing, and a server’s daily allowance is spent only on what is kept', async () => {
+    const { app, deps, fedi, admin, signIn, post, thread, later, read, queue, sent } = await setup()
+    const anna = await signIn('anna')
+    await post(anna, 'Top')
+    await sent(1)
+    const spent: string[] = []
+    const allowance = { open: true }
+    const memory: Memory = {
+      ...createMemory(),
+      may_bring: (host) => {
+        if (allowance.open) spent.push(host)
+
+        return allowance.open
+      },
+    }
+    const byErik = (id: string, extra: Record<string, unknown> = {}) => {
+      const made = fedi.reply(id, 'erik', `<p>${id}</p>`, extra)
+
+      return { ...made, account: { ...Object(made.account), url: 'https://elsewhere.example/users/erik' } }
+    }
+
+    fedi.replies.set('s1', [byErik('r1'), fedi.reply('e1', 'erik', '<p>@anna</p>')])
+    later(3 * 60_000)
+    await read(memory)
+    expect(spent).toEqual(['social.example'])
+
+    const erik = (await queue('all')).find((entry) => entry.author?.name === 'Erik')
+    const block = (id: string) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/admin/people/${id}/block`,
+        headers: admin.headers,
+        payload: { note: 'spam', hide_comments: false },
+      })
+    await block(erik?.author?.id ?? '')
+    const before = fedi.asked.filter((line) => line.includes('elsewhere.example/statuses/r2')).length
+    fedi.replies.set('s1', [byErik('r1', { edited_at: '2026-12-22T14:00:00.000Z' }), byErik('r2')])
+    later(6 * 60_000)
+    await read(memory)
+    expect(fedi.asked.filter((line) => line.includes('elsewhere.example/statuses/r2'))).toHaveLength(before)
+
+    fedi.replies.set('s1', [fedi.reply('r3', 'erik', '<p>By another address</p>')])
+    later(6 * 60_000)
+    await read(memory)
+    expect(spent).toHaveLength(1)
+    expect((await thread()).comments).toHaveLength(2)
+
+    allowance.open = false
+    fedi.replies.set('s1', [fedi.reply('r4', 'frida', '<p>Too many today</p>')])
+    later(6 * 60_000)
+    await read(memory)
+    expect((await thread()).comments).toHaveLength(2)
+
+    allowance.open = true
+    later(6 * 60_000)
+    await read(memory)
+    expect((await thread()).comments.at(-1)?.html).toBe('<p>Too many today</p>')
+
+    await block(anna.me.id)
+    const reads = () => fedi.asked.filter((line) => line.endsWith('/s1/context')).length
+    const until = reads()
+    later(6 * 60_000)
+    await read(memory)
+    expect(reads()).toBe(until)
+    expect(deps.db.select().from(fediStatus).where(eq(fediStatus.kind, 'posted')).all()).toHaveLength(1)
+  })
+
+  test('from one server are capped at five hundred a day', () => {
+    const { may_bring } = createMemory()
+    const day = 86_400_000
+    const taken = Array.from({ length: 501 }, () => may_bring('social.example', day))
+
+    expect(taken.filter(Boolean)).toHaveLength(500)
+    expect(may_bring('other.example', day)).toBe(true)
+    expect(may_bring('social.example', 2 * day + 1)).toBe(true)
   })
 
   test('stop being read when the post is gone, and back off when the server is down', async () => {

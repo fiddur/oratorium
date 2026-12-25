@@ -462,14 +462,22 @@ const idOf = (value: unknown): string | null => {
   return text(first) ?? text(record(first).id)
 }
 
-const documentAt = async (deps: Needs, address: string): Promise<Record<string, unknown> | undefined> => {
+const askDocument = async (deps: Needs, address: string): Promise<Answer | undefined> => {
   const url = LINK.test(address) ? URL.parse(address) : null
-  if (url === null) return undefined
 
-  const found = await call(deps, url.host, `${url.pathname}${url.search}`, {
-    accept: ACTIVITY,
-    wait_ms: DOCUMENT_WAIT_MS,
-  })
+  return url === null
+    ? undefined
+    : call(deps, url.host, `${url.pathname}${url.search}`, { accept: ACTIVITY, wait_ms: DOCUMENT_WAIT_MS })
+}
+
+const refusing = (found: Answer | undefined): boolean => found?.status === 401 || found?.status === 403
+
+const documentAt = async (
+  deps: Needs,
+  address: string,
+): Promise<Record<string, unknown> | 'refused' | undefined> => {
+  const found = await askDocument(deps, address)
+  if (refusing(found)) return 'refused'
 
   return found?.ok === true && ACTIVITY_TYPE.test(found.type) && found.body.id === address
     ? found.body
@@ -478,37 +486,82 @@ const documentAt = async (deps: Needs, address: string): Promise<Record<string, 
 
 export interface Original {
   content: string
+  url: string
   actor: string
   in_reply_to: string | null
 }
 
-export const originalGone = async (deps: Needs, uri: string): Promise<boolean> => {
+const STATUS_ID = /^[a-z0-9]{1,64}$/i
+
+const apiPlace = (uri: string): { host: string; id: string } | undefined => {
   const url = LINK.test(uri) ? URL.parse(uri) : null
-  if (url === null) return false
+  const id = url?.pathname.split('/').at(-1) ?? ''
 
-  const found = await call(deps, url.host, `${url.pathname}${url.search}`, {
-    accept: ACTIVITY,
-    wait_ms: DOCUMENT_WAIT_MS,
-  })
-
-  return found?.status === 404 || found?.status === 410
+  return url === null || !STATUS_ID.test(id) ? undefined : { host: url.host, id }
 }
 
-export const originalOf = async (deps: Needs, uri: string): Promise<Original | undefined> => {
+const pageOf = (uri: string, page: string | null): string =>
+  page !== null && LINK.test(page) && hostOf(page) === hostOf(uri) ? page : uri
+
+export const originalGone = async (deps: Needs, uri: string): Promise<boolean> => {
+  const found = await askDocument(deps, uri)
+  if (!refusing(found)) return found?.status === 404 || found?.status === 410
+
+  const place = apiPlace(uri)
+  const status =
+    place === undefined ? undefined : await call(deps, place.host, `/api/v1/statuses/${place.id}`)
+
+  return status?.status === 404 && status.body.error === 'Record not found'
+}
+
+export const originalOf = async (deps: Needs, uri: string): Promise<Original | 'refused' | undefined> => {
   const found = await documentAt(deps, uri)
+  if (found === 'refused') return found
+
   const actor = idOf(found?.attributedTo)
 
   return found === undefined || actor === null || !LINK.test(actor) || hostOf(actor) !== hostOf(uri)
     ? undefined
     : {
         content: typeof found.content === 'string' ? found.content : '',
+        url: pageOf(uri, idOf(found.url)),
         actor,
         in_reply_to: idOf(found.inReplyTo),
       }
 }
 
-export const actorAt = async (deps: Needs, id: string): Promise<Actor | undefined> => {
+export interface Told {
+  content: string
+  url: string
+  actor: Actor
+  in_reply_to: string | null
+}
+
+export const toldBy = async (deps: Needs, uri: string): Promise<Told | undefined> => {
+  const place = apiPlace(uri)
+  if (place === undefined) return undefined
+
+  const path = `/api/v1/statuses/${place.id}`
+  const [status, context] = await Promise.all([
+    call(deps, place.host, path, { wait_ms: DOCUMENT_WAIT_MS }),
+    call(deps, place.host, `${path}/context`, { wait_ms: DOCUMENT_WAIT_MS }),
+  ])
+  const found =
+    status?.ok === true && status.body.uri === uri ? replyOf(status.body, place.host)[0] : undefined
+  if (found === undefined || !sameHost(place.host, found.actor.url)) return undefined
+
+  const above = text(status?.body.in_reply_to_id)
+  const parent = list(context?.body.ancestors)
+    .map(record)
+    .find((item) => above !== null && item.id === above)
+
+  return { content: found.content, url: found.url, actor: found.actor, in_reply_to: text(parent?.uri) }
+}
+
+export const actorAt = async (deps: Needs, id: string): Promise<Actor | 'refused' | undefined> => {
   const found = await documentAt(deps, id)
+  if (found === 'refused') return found
+
   const username = text(found?.preferredUsername)
   const page = idOf(found?.url)
 
@@ -518,7 +571,7 @@ export const actorAt = async (deps: Needs, id: string): Promise<Actor | undefine
         id,
         username,
         name: text(found.name),
-        url: page !== null && LINK.test(page) && hostOf(page) === hostOf(id) ? page : id,
+        url: pageOf(id, page),
         avatar_url: text(record(found.icon).url),
       }
 }

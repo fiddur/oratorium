@@ -54,6 +54,7 @@ const Body = ({ comment, busy, act }: BodyProps) => (
     <div class="prose" dangerouslySetInnerHTML={{ __html: comment.html }} />
     <p class="hint">
       {comment.parent_id === null ? 'Top-level comment.' : 'A reply to another comment.'}{' '}
+      {comment.rating !== null && `Rated ${comment.rating} of 5 stars. `}
       {versionsOf(comment)}
     </p>
   </section>

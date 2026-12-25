@@ -26,6 +26,7 @@ export interface Comment {
   html: string
   markdown: string | null
   status: CommentStatus
+  rating: number | null
   tombstone: Tombstone | null
   created_at: string
   edited_at: string | null
@@ -47,8 +48,15 @@ export interface PublicProvider {
   label: string
 }
 
+export interface RatingSummary {
+  count: number
+  average: number
+}
+
 export interface Thread {
   site: { id: string; name: string }
+  ratings: boolean
+  rating_summary: RatingSummary | null
   me: Me | null
   can_moderate: boolean
   providers: PublicProvider[]
@@ -88,6 +96,7 @@ export interface Site {
   origins: string[]
   moderation: ModerationMode
   notify: NotifyMode
+  ratings: boolean
   owners: Owner[]
   comment_count: number
   pending_count: number
@@ -128,6 +137,7 @@ export interface ModerationComment {
   author: { id: string; name: string; avatar_url: string | null; blocked: boolean; email: string | null }
   html: string
   excerpt: string
+  rating: number | null
   status: CommentStatus
   removed: boolean
   created_at: string

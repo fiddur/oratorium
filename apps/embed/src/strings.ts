@@ -79,6 +79,11 @@ const en = {
   public_note: 'Edits are public. Anyone reading a comment can open its earlier versions.',
   close: 'Close',
   by: 'Comments by',
+  rating: 'Your rating',
+  stars: (count: number) => (count === 1 ? '1 star' : `${count} stars`),
+  rated: (count: number) => `${count} of 5 stars`,
+  average: (average: string, count: number) =>
+    `${average} of 5 · ${count === 1 ? '1 rating' : `${count} ratings`}`,
 }
 
 export type Strings = typeof en
@@ -163,6 +168,10 @@ const sv: Strings = {
   public_note: 'Ändringar är offentliga. Alla som läser en kommentar kan öppna tidigare versioner.',
   close: 'Stäng',
   by: 'Kommentarer från',
+  rating: 'Ditt betyg',
+  stars: (count) => (count === 1 ? '1 stjärna' : `${count} stjärnor`),
+  rated: (count) => `${count} av 5 stjärnor`,
+  average: (average, count) => `${average} av 5 · ${count === 1 ? '1 betyg' : `${count} betyg`}`,
 }
 
 export const stringsFor = (lang: string): Strings => (lang.toLowerCase().startsWith('sv') ? sv : en)

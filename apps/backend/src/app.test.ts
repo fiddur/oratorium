@@ -934,3 +934,75 @@ describe('addresses', () => {
     expect(shell.headers['content-security-policy']).toContain("frame-ancestors 'none'")
   })
 })
+
+describe('ratings', () => {
+  const rate = (
+    app: ReturnType<typeof testApp>['app'],
+    who: { headers: Record<string, string> },
+    rating: number | null,
+    parent_id: string | null = null,
+  ) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/sites/blog/comments',
+      headers: who.headers,
+      payload: {
+        page_key: 'post-1',
+        page_url: `${HOST}/post-1`,
+        page_title: 'Post one',
+        parent_id,
+        markdown: 'Tried it',
+        rating,
+      },
+    })
+
+  test('a site that does not ask for stars keeps none', async () => {
+    const { app, person, thread } = await setup()
+    const made = await rate(app, person('Anna'), 4)
+
+    expect(made.json<Comment>().rating).toBeNull()
+    expect((await thread()).ratings).toBe(false)
+    expect((await thread()).rating_summary).toBeNull()
+  })
+
+  test('the page average counts the latest stars of each person, and only what readers see', async () => {
+    const { app, person, thread, admin } = await setup({ ratings: true })
+    const anna = person('Anna')
+    const bo = person('Bo')
+    const cia = person('Cia')
+
+    const first = (await rate(app, anna, 2)).json<Comment>()
+    expect(first.rating).toBe(2)
+    expect((await rate(app, anna, 5)).json<Comment>().rating).toBe(5)
+    expect((await rate(app, bo, 4)).statusCode).toBe(201)
+    expect((await rate(app, bo, 1, first.id)).json<Comment>().rating).toBeNull()
+    expect((await rate(app, bo, null)).json<Comment>().rating).toBeNull()
+    const hidden = (await rate(app, cia, 1)).json<Comment>()
+    await app.inject({
+      method: 'POST',
+      url: `/api/comments/${hidden.id}/status`,
+      headers: { ...admin.headers, origin: OWN },
+      payload: { status: 'hidden' },
+    })
+
+    const read = await thread()
+    expect(read.ratings).toBe(true)
+    expect(read.rating_summary).toEqual({ count: 2, average: 4.5 })
+    expect((await rate(app, cia, 6)).statusCode).toBe(400)
+    expect((await rate(app, cia, 2.5)).statusCode).toBe(400)
+  })
+
+  test('an edit can change or clear the stars, and leaves them alone when it does not name them', async () => {
+    const { app, person, thread } = await setup({ ratings: true })
+    const anna = person('Anna')
+    const made = (await rate(app, anna, 3)).json<Comment>()
+    const edit = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'PUT', url: `/api/comments/${made.id}`, headers: anna.headers, payload })
+
+    expect((await edit({ markdown: 'Tried it again' })).json<Comment>().rating).toBe(3)
+    expect((await edit({ markdown: 'Tried it again', rating: 5 })).json<Comment>().rating).toBe(5)
+    expect((await thread()).rating_summary).toEqual({ count: 1, average: 5 })
+    expect((await edit({ markdown: 'Tried it again', rating: null })).json<Comment>().rating).toBeNull()
+    expect((await thread()).rating_summary).toBeNull()
+  })
+})

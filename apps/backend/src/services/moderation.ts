@@ -139,6 +139,7 @@ export const listForModeration = (deps: Needs, viewer: Account, filter: Filter):
           },
           html: absoluteHtml(version.html, config.public_url),
           excerpt: excerptOf(version.markdown),
+          rating: row.comment.rating,
           status: row.comment.status,
           removed: false,
           created_at: row.comment.created_at,

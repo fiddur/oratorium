@@ -82,6 +82,7 @@ export const site = sqliteTable('site', {
   origins: text('origins', { mode: 'json' }).$type<string[]>().notNull(),
   moderation: text('moderation', { enum: moderationModes }).notNull(),
   notify: text('notify', { enum: notifyModes }).notNull(),
+  ratings: integer('ratings', { mode: 'boolean' }).notNull().default(false),
   created_at: text('created_at').notNull(),
 })
 
@@ -131,6 +132,7 @@ export const comment = sqliteTable(
       .notNull()
       .default('local'),
     status: text('status', { enum: commentStatuses }).notNull(),
+    rating: integer('rating'),
     removed_at: text('removed_at'),
     created_at: text('created_at').notNull(),
   },

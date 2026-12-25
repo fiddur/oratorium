@@ -1,4 +1,4 @@
-import type { Comment, Me } from '@oratorium/shared'
+import type { Comment, Me, Thread } from '@oratorium/shared'
 import type { JSX } from 'preact'
 
 import { MARKDOWN_MAX } from '@oratorium/shared'
@@ -324,6 +324,41 @@ const useUploads = ({ latest, change, cursor, onProblem }: Uploads) => {
   return { sending, add }
 }
 
+interface RateProps {
+  offered: boolean
+  rating: number | null
+  onRate: (rating: number | null) => void
+}
+
+const ratesStars = (thread: Thread, { editing, parent }: Props): boolean =>
+  thread.ratings && (editing === undefined ? parent === undefined : editing.parent_id === null)
+
+const Rate = ({ offered, rating, onRate }: RateProps) => {
+  const { t, thread } = useShared()
+  if (!offered || thread.me === null) return null
+
+  return (
+    <div class="rate" role="radiogroup" aria-label={t.rating}>
+      <span>{t.rating}</span>
+      {[1, 2, 3, 4, 5].map((value) => (
+        <button
+          key={value}
+          type="button"
+          role="radio"
+          aria-checked={rating === value}
+          aria-label={t.stars(value)}
+          class={rating !== null && value <= rating ? 'star on' : 'star'}
+          onClick={() => onRate(rating === value ? null : value)}
+        >
+          ★
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const startRating = ({ editing }: Props): number | null => editing?.rating ?? null
+
 const startOf = ({ editing, mention }: Props): string =>
   editing?.markdown ?? (mention === undefined ? '' : `@${mention} `)
 
@@ -396,6 +431,8 @@ export const Composer = (props: Props) => {
   const [problem, setProblem] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const [dropping, setDropping] = useState(false)
+  const [rating, setRating] = useState(startRating(props))
+  const rates = ratesStars(thread, props)
   const field = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const me = thread.me
@@ -449,9 +486,13 @@ export const Composer = (props: Props) => {
             page_title: page.title,
             parent_id: parent?.id ?? null,
             markdown: text,
+            rating: rates ? rating : null,
           },
         })
-      : api.call<Comment>(`/api/comments/${editing.id}`, { method: 'PUT', json: { markdown: text } })
+      : api.call<Comment>(`/api/comments/${editing.id}`, {
+          method: 'PUT',
+          json: rates ? { markdown: text, rating } : { markdown: text },
+        })
 
   const idle = !busy && sending === 0 && text.trim() !== ''
 
@@ -472,6 +513,7 @@ export const Composer = (props: Props) => {
 
     change('')
     setTab('write')
+    if (editing === undefined) setRating(null)
     await reload()
     onDone()
   }
@@ -550,6 +592,8 @@ export const Composer = (props: Props) => {
           }}
         />
       </div>
+
+      <Rate offered={rates} rating={rating} onRate={setRating} />
 
       {problem !== undefined && (
         <p class="problem" role="alert">

@@ -1,8 +1,16 @@
-import type { Comment, CommentStatus, DiffPart, Tombstone, Version, VersionInfo } from '@oratorium/shared'
+import type {
+  Comment,
+  CommentStatus,
+  DiffPart,
+  RatingSummary,
+  Tombstone,
+  Version,
+  VersionInfo,
+} from '@oratorium/shared'
 import type { CommentInput } from '@oratorium/shared/schemas'
 import type { SQL } from 'drizzle-orm'
 
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 
 import type { Database, Reader } from '../db/client.ts'
 import type { Deps } from '../deps.ts'
@@ -94,6 +102,7 @@ const toComment = ({ deps, viewer, owners, moderator }: View, entry: Entry): Com
     html: absoluteHtml(entry.latest.html, deps.config.public_url),
     markdown: mine ? entry.latest.markdown : null,
     status: entry.comment.status,
+    rating: entry.comment.rating,
     tombstone: null,
     created_at: entry.comment.created_at,
     edited_at: versions > 1 ? entry.latest.created_at : null,
@@ -115,6 +124,7 @@ const toTombstone = (entry: Entry): Comment => ({
   html: '',
   markdown: null,
   status: 'visible',
+  rating: null,
   tombstone: stoneOf(entry),
   created_at: entry.comment.created_at,
   edited_at: null,
@@ -172,6 +182,34 @@ export const threadOf = (
   ]
     .toSorted((a, b) => a.at.localeCompare(b.at))
     .map((entry) => entry.comment)
+}
+
+export const ratingOf = (db: Database, siteId: string, pageKey: string): RatingSummary | null => {
+  const found = pageOf(db, siteId, pageKey)
+  if (found === undefined) return null
+
+  const latest = new Map(
+    db
+      .select({ account_id: comment.account_id, rating: comment.rating })
+      .from(comment)
+      .where(
+        and(
+          eq(comment.page_id, found.id),
+          eq(comment.status, 'visible'),
+          isNull(comment.removed_at),
+          isNull(comment.parent_id),
+          isNotNull(comment.rating),
+        ),
+      )
+      .orderBy(comment.created_at, sql`"comment".rowid`)
+      .all()
+      .map((row) => [row.account_id, row.rating ?? 0]),
+  )
+  if (latest.size === 0) return null
+
+  const total = [...latest.values()].reduce((sum, rating) => sum + rating, 0)
+
+  return { count: latest.size, average: Math.round((total / latest.size) * 10) / 10 }
 }
 
 const ensurePage = (db: Reader, at: string, siteId: string, input: CommentInput): string => {
@@ -286,6 +324,7 @@ export const createComment = (
         parent_id: parent === undefined ? null : (parent.parent_id ?? parent.id),
         account_id: viewer.id,
         status,
+        rating: parent === undefined && row.ratings ? input.rating : null,
         created_at: at,
       })
       .run()
@@ -350,17 +389,26 @@ const heldAgain = (db: Database, context: Context, viewer: Account): boolean =>
   context.site.moderation === 'all' &&
   !canModerate(db, context.site.id, viewer)
 
+export interface Edit {
+  markdown: string
+  rating?: number | null | undefined
+}
+
 export const editComment = (
   deps: Deps,
   context: Context,
   viewer: Account,
-  markdown: string,
+  { markdown, rating }: Edit,
   html: string,
 ): Comment | { error: WriteError } => {
   const { db } = deps
   if (viewer.blocked_at !== null) return { error: 'blocked' }
   if (context.comment.account_id !== viewer.id || context.comment.removed_at !== null) {
     return { error: 'forbidden' }
+  }
+
+  if (rating !== undefined && context.comment.parent_id === null && context.site.ratings) {
+    db.update(comment).set({ rating }).where(eq(comment.id, context.comment.id)).run()
   }
 
   if (latestOf(db, context.comment.id)?.markdown !== markdown) {

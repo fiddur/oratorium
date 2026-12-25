@@ -5,6 +5,18 @@ const hueOf = (name: string): number => {
   return hue
 }
 
+export const Stars = ({ rating, label }: { rating: number; label?: string }) => (
+  <span
+    class="stars"
+    role={label === undefined ? undefined : 'img'}
+    aria-label={label}
+    aria-hidden={label === undefined}
+  >
+    {'★'.repeat(rating)}
+    <span class="off">{'★'.repeat(5 - rating)}</span>
+  </span>
+)
+
 export const Avatar = ({ name, url, size }: { name: string; url: string | null; size: number }) =>
   url === null ? (
     <span

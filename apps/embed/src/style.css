@@ -513,3 +513,45 @@ ins {
       border-color 0.12s;
   }
 }
+
+.stars {
+  color: var(--a);
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.stars .off {
+  color: var(--l);
+}
+.sum {
+  font-size: 0.875em;
+  color: var(--q);
+  margin-right: auto;
+}
+.rate {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 8px;
+  font-size: 0.875em;
+  color: var(--q);
+}
+.rate span {
+  margin-right: 8px;
+}
+.star {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  font: inherit;
+  font-size: 1.5em;
+  line-height: 1.2;
+  color: var(--l);
+  cursor: pointer;
+}
+.star.on {
+  color: var(--a);
+}
+.star:focus-visible {
+  outline: 2px solid var(--a);
+  border-radius: 4px;
+}

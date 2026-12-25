@@ -105,6 +105,23 @@ page's `lang` (English and Swedish so far).
 The site's page in the admin lists the addresses that may show its comments. Pages anywhere else are
 refused, and a sign-in made on one address cannot be used from another.
 
+### Reviews with stars
+
+A site can ask for one to five stars with each new comment (Sites, "Reviews"). Replies carry no stars.
+The widget shows the average above the comments, counting each person once with their latest stars, and
+only comments readers can see.
+
+The widget also tells the page what it loaded, so the page can show the numbers somewhere else:
+
+```js
+document.addEventListener('oratorium:thread', (event) => {
+  const { count, rating } = event.detail
+  console.log(count, rating?.average, rating?.count)
+})
+```
+
+`rating` is `null` when the site does not ask for stars or nobody has given any.
+
 ## How people sign in
 
 Add providers under **Sign-in providers**. Google, Microsoft, GitLab, Keycloak, Authentik and anything

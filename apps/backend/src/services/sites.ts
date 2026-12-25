@@ -31,6 +31,8 @@ const toSite = (db: Database, row: typeof site.$inferSelect): Site => ({
   moderation: row.moderation,
   notify: row.notify,
   ratings: row.ratings,
+  post_tags: row.post_tags,
+  post_language: row.post_language,
   owners: db
     .select({ id: account.id, name: account.display_name, email: account.email })
     .from(siteOwner)
@@ -73,6 +75,8 @@ export const createSite = (
           moderation: input.moderation,
           notify: input.notify,
           ratings: input.ratings ?? false,
+          post_tags: input.post_tags ?? [],
+          post_language: input.post_language ?? null,
           created_at: now().toISOString(),
         })
         .run()
@@ -100,6 +104,8 @@ export const updateSite = ({ db }: Needs, id: string, input: SiteInput): Site | 
         moderation: input.moderation,
         notify: input.notify,
         ...(input.ratings === undefined ? {} : { ratings: input.ratings }),
+        ...(input.post_tags === undefined ? {} : { post_tags: input.post_tags }),
+        ...(input.post_language === undefined ? {} : { post_language: input.post_language }),
       })
       .where(eq(site.id, id))
       .run()

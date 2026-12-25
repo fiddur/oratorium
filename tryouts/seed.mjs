@@ -44,7 +44,15 @@ const maria = await signIn('Maria K')
 const tor = await signIn('T. Nyman')
 
 for (const site of [
-  { id: 'byggvir', name: 'Byggvir', moderation: 'first', ratings: true, owner_ids: [] },
+  {
+    id: 'byggvir',
+    name: 'Byggvir',
+    moderation: 'first',
+    ratings: true,
+    post_tags: ['recipe', 'byggvir'],
+    post_language: 'sv',
+    owner_ids: [],
+  },
   { id: 'field-notes', name: 'Field notes', moderation: 'open', owner_ids: [anna.me.id] },
 ]) {
   await call('/api/admin/sites', {

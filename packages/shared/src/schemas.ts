@@ -4,12 +4,14 @@ import {
   lineOf,
   MARKDOWN_MAX,
   moderationModes,
+  MOST_TAGS,
   NAME_UNSAFE,
   notifyModes,
   providerKinds,
   RESERVED_IDS,
   roles,
   SLUG_RE,
+  TAG_RE,
 } from './constants.ts'
 
 const slugSchema = z
@@ -98,6 +100,12 @@ export const siteInputSchema = z.object({
   moderation: z.enum(moderationModes),
   notify: z.enum(notifyModes),
   ratings: z.boolean().optional(),
+  post_tags: z.array(z.string().regex(TAG_RE)).max(MOST_TAGS).optional(),
+  post_language: z
+    .string()
+    .regex(/^[a-z]{2,3}$/)
+    .nullable()
+    .optional(),
   owner_ids: z.array(z.string().max(40)).max(50).default([]),
 })
 

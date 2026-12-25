@@ -3,6 +3,7 @@ interface Status {
   host: string
   token: string
   status: string
+  language: string | null
   in_reply_to_id: string | null
   key: string | null
 }
@@ -130,6 +131,7 @@ export const fakeMastodon = () => {
       host,
       token: who,
       status: String(body.status),
+      language: typeof body.language === 'string' ? body.language : null,
       in_reply_to_id: typeof body.in_reply_to_id === 'string' ? body.in_reply_to_id : null,
       key,
     }
@@ -143,7 +145,11 @@ export const fakeMastodon = () => {
     if (found === undefined) return answer(404, { error: 'not found' })
 
     if (init?.method === 'DELETE') statuses.splice(statuses.indexOf(found), 1)
-    else found.status = String(readJson(init).status)
+    else {
+      const { status, language } = readJson(init)
+      found.status = String(status)
+      if (typeof language === 'string') found.language = language
+    }
 
     return answer(200, posted(found))
   }

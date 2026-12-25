@@ -327,6 +327,7 @@ const postedOf = (found: Record<string, unknown>): Posted | undefined => {
 
 export interface Draft {
   status: string
+  language: string | null
   in_reply_to_id?: string | undefined
 }
 
@@ -346,6 +347,9 @@ const sentOf = (host: string, answered: Answer | undefined): Sent => {
   return answered.status >= 400 && answered.status < 500 && answered.status !== 429 ? 'refused' : undefined
 }
 
+const spokenIn = ({ language }: Pick<Draft, 'language'>): { language?: string } =>
+  language === null ? {} : { language }
+
 export const postStatus = async (
   deps: Needs,
   host: string,
@@ -362,6 +366,7 @@ export const postStatus = async (
       json: {
         status: draft.status,
         visibility: 'public',
+        ...spokenIn(draft),
         ...(draft.in_reply_to_id === undefined ? {} : { in_reply_to_id: draft.in_reply_to_id }),
       },
     }),
@@ -372,14 +377,14 @@ export const editStatus = async (
   host: string,
   token: string,
   id: string,
-  status: string,
+  draft: Pick<Draft, 'status' | 'language'>,
 ): Promise<Sent> =>
   sentOf(
     host,
     await call(deps, host, `/api/v1/statuses/${encodeURIComponent(id)}`, {
       method: 'PUT',
       token,
-      json: { status },
+      json: { status: draft.status, ...spokenIn(draft) },
     }),
   )
 

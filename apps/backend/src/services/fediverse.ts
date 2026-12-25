@@ -148,7 +148,7 @@ export const plainOf = (markdown: string): string =>
     .slice(0, READ_CHARS)
     .replaceAll(/!\[[^\][]*\]\([^()]*\)/g, '')
     .replaceAll(/\[([^\][]*)\]\(([^()\s]*)(?:\s[^()]*)?\)/g, '$1 $2')
-    .replaceAll(/^[ \t]*(#{1,6}|>+)[ \t]?/gm, '')
+    .replaceAll(/^[ \t]*(#{1,6}(?=[ \t]|$)|>+)[ \t]?/gm, '')
     .replaceAll(/\*\*|__|~~|`/g, '')
     .replaceAll(
       /(@[\w.-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8})|@(?=\w)/g,
@@ -172,18 +172,38 @@ export interface Told {
   rating: number | null
   page_url: string
   mention: string | undefined
+  tags: string[]
   max_characters: number
 }
 
-export const statusText = ({ markdown, rating, page_url, mention, max_characters }: Told): string => {
+const TAGGED = /(?<![\p{L}\p{M}\p{N}_&/])#([\p{L}\p{M}\p{N}_]+)/gu
+
+const plainly = (tag: string): string => tag.normalize('NFKC').toLowerCase()
+
+const missingFrom = (text: string, tags: string[]): string[] => {
+  const written = new Set([...text.matchAll(TAGGED)].map((match) => plainly(match[1] ?? '')))
+
+  return tags.filter((tag) => !written.has(plainly(tag)))
+}
+
+export const statusText = ({ markdown, rating, page_url, mention, tags, max_characters }: Told): string => {
   const head = [
     mention === undefined ? '' : `@${mention}`,
     rating === null ? '' : `${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}`,
   ].filter((part) => part !== '')
-  const taken = head.reduce((sum, part) => sum + part.length + 2, LINK_CHARS + 2)
-  const body = cut(plainOf(markdown), Math.min(max_characters, MOST_CHARS) - taken - 40)
+  const most = Math.min(max_characters, MOST_CHARS)
+  const all = tags.map((tag) => `#${tag}`).join(' ')
+  const room = all.length + 2 > most / 2 ? 0 : all.length + 2
+  const taken = head.reduce((sum, part) => sum + part.length + 2, LINK_CHARS + 2 + room)
+  const body = cut(plainOf(markdown), most - taken - 40)
+  const foot =
+    room === 0
+      ? ''
+      : missingFrom(body, tags)
+          .map((tag) => `#${tag}`)
+          .join(' ')
 
-  return [...head, body, page_url].filter((part) => part !== '').join('\n\n')
+  return [...head, body, page_url, foot].filter((part) => part !== '').join('\n\n')
 }
 
 const due = (db: Database, commentId: string) =>
@@ -194,6 +214,8 @@ const due = (db: Database, commentId: string) =>
       markdown: commentVersion.markdown,
       rating: commentVersion.rating,
       ratings: site.ratings,
+      tags: site.post_tags,
+      language: site.post_language,
     })
     .from(comment)
     .innerJoin(page, eq(page.id, comment.page_id))
@@ -233,6 +255,7 @@ interface Plan {
   link: LinkRow
   known: StatusRow | undefined
   body: string
+  language: string | null
   in_reply_to_id: string | undefined
 }
 
@@ -251,12 +274,14 @@ const planFor = (deps: Needs, commentId: string): Plan | 'never' | undefined => 
   return {
     link,
     known: statusOf(db, commentId),
+    language: found.language,
     in_reply_to_id: threaded ? above.status_id : undefined,
     body: statusText({
       markdown: found.markdown,
       rating: found.ratings ? found.rating : null,
       page_url: found.page_url,
       mention: above === undefined || above.handle === link.handle ? undefined : above.handle,
+      tags: found.comment.parent_id === null ? found.tags : [],
       max_characters: link.max_characters,
     }),
   }
@@ -270,11 +295,11 @@ const share = async (deps: Needs, commentId: string): Promise<void> => {
   if (plan === 'never') return giveUp(deps, commentId)
   if (plan === undefined || settled(plan)) return
 
-  const { link, known, body, in_reply_to_id } = plan
+  const { link, known, body, language, in_reply_to_id } = plan
   const sent = await persist(deps, () =>
     known === undefined
-      ? postStatus(deps, link.host, link.access_token, { status: body, in_reply_to_id }, commentId)
-      : editStatus(deps, link.host, link.access_token, known.status_id, body),
+      ? postStatus(deps, link.host, link.access_token, { status: body, language, in_reply_to_id }, commentId)
+      : editStatus(deps, link.host, link.access_token, known.status_id, { status: body, language }),
   )
 
   if (sent === undefined || sent === 'refused') {

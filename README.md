@@ -157,6 +157,10 @@ post from @them@their.server**. With it ticked, the comment goes out as a post f
 the stars if the site asks for them, the text without formatting, and the page's address. So a comment
 on a page is also a way to tell one's followers about that page.
 
+- A site can add up to five hashtags to these posts and say which language they are in (Sites, "Hashtags
+  on fediverse posts"). The hashtags go last, on new comments and not on replies, and one the writer
+  already used is not repeated. Without a language, each writer's own server decides. A change applies to
+  new posts, and to an older one the next time its comment is saved.
 - A comment that is held goes out when it is approved. An edit changes the post, and deleting the
   comment deletes the post. Hiding a comment afterwards does not take its post down.
 - A reply on the page mentions the author of the top comment it sits under, and is threaded under that

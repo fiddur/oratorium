@@ -373,11 +373,13 @@ const readStars = (key: string): number | null => {
   }
 }
 
-const useStars = (key: string, start: number | null) => {
-  const [rating, setRating] = useState(() => readStars(key) ?? start)
+const useStars = (key: string, editing: Comment | undefined) => {
+  const [rating, setRating] = useState(() => (editing === undefined ? readStars(key) : editing.rating))
 
   const rate = (value: number | null): void => {
     setRating(value)
+    if (editing !== undefined) return
+
     try {
       if (value === null) localStorage.removeItem(starsKey(key))
       else localStorage.setItem(starsKey(key), String(value))
@@ -388,8 +390,6 @@ const useStars = (key: string, start: number | null) => {
 
   return { rating, rate }
 }
-
-const startRating = ({ editing }: Props): number | null => editing?.rating ?? null
 
 const startOf = ({ editing, mention }: Props): string =>
   editing?.markdown ?? (mention === undefined ? '' : `@${mention} `)
@@ -463,7 +463,7 @@ export const Composer = (props: Props) => {
   const [problem, setProblem] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const [dropping, setDropping] = useState(false)
-  const { rating, rate } = useStars(draftKey(page, props), startRating(props))
+  const { rating, rate } = useStars(draftKey(page, props), editing)
   const rates = ratesStars(thread, props)
   const field = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -545,7 +545,7 @@ export const Composer = (props: Props) => {
 
     change('')
     setTab('write')
-    rate(editing === undefined ? null : rating)
+    if (editing === undefined) rate(null)
     await reload()
     onDone()
   }

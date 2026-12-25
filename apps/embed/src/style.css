@@ -520,7 +520,7 @@ ins {
   white-space: nowrap;
 }
 .stars .off {
-  color: var(--q);
+  color: color-mix(in srgb, var(--o-fg) 68%, transparent);
 }
 .sum {
   font-size: 0.875em;

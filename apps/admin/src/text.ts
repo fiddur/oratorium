@@ -1,4 +1,4 @@
-import { SLUG_RE } from '@oratorium/shared'
+import { RESERVED_IDS, SLUG_RE } from '@oratorium/shared'
 
 const MINUTE = 60_000
 
@@ -68,8 +68,8 @@ export const editedOf = (version_count: number): string | undefined => {
 }
 
 export const slugProblem = (id: string, what: string): string | undefined =>
-  id === 'new'
-    ? `The ${what} “new” is taken by this page. Pick another one.`
+  RESERVED_IDS.includes(id)
+    ? `The ${what} “${id}” is used by Oratorium itself. Pick another one.`
     : SLUG_RE.test(id)
       ? undefined
       : `The ${what} can hold lowercase letters, digits and hyphens, and starts with a letter or digit.`

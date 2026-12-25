@@ -292,11 +292,9 @@ const useUploads = ({ latest, change, cursor, onProblem }: Uploads) => {
   const { api, t } = useShared()
   const [sending, setSending] = useState(0)
 
-  const upload = async (file: File): Promise<void> => {
-    const mark = `![${t.uploading(file.name || 'picture')}]()`
-    change(insert(latest.current, cursor(), mark).text)
-    setSending((count) => count + 1)
+  const line = useRef<Promise<void>>(Promise.resolve())
 
+  const send = async (file: File, mark: string): Promise<void> => {
     const answered = await api.call<{ path: string }>('/api/images', {
       method: 'POST',
       blob: await shrink(file),
@@ -313,7 +311,12 @@ const useUploads = ({ latest, change, cursor, onProblem }: Uploads) => {
 
   const add = (files: File[]): void => {
     onProblem(undefined)
-    for (const file of files) void upload(file)
+    files.forEach((file) => {
+      const mark = `![${t.uploading(file.name || 'picture')}]()`
+      change(insert(latest.current, cursor(), mark).text)
+      setSending((count) => count + 1)
+      line.current = line.current.then(() => send(file, mark))
+    })
   }
 
   return { sending, add }

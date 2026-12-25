@@ -57,16 +57,24 @@ const run = async () => {
 
   await page.waitForTimeout(100)
   await area.press('Control+End')
-  await page
-    .locator('#write input[type=file]')
-    .setInputFiles({ name: 'crumb.png', mimeType: 'image/png', buffer: PNG })
-  await page.waitForFunction(() =>
-    /\(\/api\/images\/\w+\)/.test(
-      document.querySelector('#oratorium').shadowRoot.querySelector('#write textarea').value,
-    ),
+  await page.locator('#write input[type=file]').setInputFiles([
+    { name: 'crumb.png', mimeType: 'image/png', buffer: PNG },
+    { name: 'crust.png', mimeType: 'image/png', buffer: PNG },
+  ])
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('#oratorium')
+        .shadowRoot.querySelector('#write textarea')
+        .value.match(/\(\/api\/images\/\w+\)/g)?.length === 2,
+  )
+  expect(
+    'two pictures picked together both arrive',
+    (await area.inputValue()).match(/\(\/api\/images\/\w+\)/g).length,
+    2,
   )
   await page.locator('#write [role=tab]').nth(1).click()
-  await page.locator('#write .preview img').waitFor()
+  await page.locator('#write .preview img').first().waitFor()
   expect(
     'preview shows the bold text',
     await page.locator('#write .preview strong').innerText(),

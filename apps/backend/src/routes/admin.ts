@@ -80,7 +80,10 @@ export const registerAdminRoutes = (app: FastifyInstance, deps: Deps): void => {
             .from(image)
             .get()?.total ?? 0,
         ),
-        database_bytes: statSync(database, { throwIfNoEntry: false })?.size ?? 0,
+        database_bytes: [database, `${database}-wal`].reduce(
+          (total, file) => total + (statSync(file, { throwIfNoEntry: false })?.size ?? 0),
+          0,
+        ),
         source_url: config.source_url,
       }
 

@@ -265,8 +265,16 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
       return
     }
 
+    const { socket } = request.raw
+    const release = (): void => {
+      uploading.delete(viewer.id)
+      reply.raw.off('close', release)
+      socket.off('close', release)
+    }
+
     uploading.add(viewer.id)
-    reply.raw.once('close', () => uploading.delete(viewer.id))
+    reply.raw.once('close', release)
+    socket.once('close', release)
     done()
   }
 

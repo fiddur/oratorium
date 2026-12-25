@@ -78,7 +78,7 @@ export const loginPage = ({ state, site_name, host, providers }: LoginView): str
         <p>
           Your name and picture are shown next to your comments. You can change the name after signing in.
         </p>
-        <p>Your email address is never shown.</p>
+        <p>Your email address is only shown to the person who runs this comment server.</p>
       </div>
       <p class="foot">This window closes by itself when you are signed in.</p>`,
   )

@@ -16,7 +16,17 @@ const slugSchema = z
   .regex(SLUG_RE)
   .refine((value) => !RESERVED_IDS.includes(value))
 
-const markdownSchema = z.string().trim().min(1).max(MARKDOWN_MAX)
+const STRAY = /[^\P{Cc}\n\t]/gu
+
+const tidy = (value: string): string => value.replaceAll('\r\n', '\n').replaceAll(STRAY, '')
+
+const markdownSchema = z.string().max(MARKDOWN_MAX).transform(tidy).pipe(z.string().trim().min(1))
+
+const lineSchema = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .transform((value) => value.replaceAll(/\p{Cc}/gu, ' ').trim())
 
 const originSchema = z
   .url({ protocol: /^https?$/ })
@@ -24,9 +34,9 @@ const originSchema = z
   .transform((value) => new URL(value).origin)
 
 export const commentInputSchema = z.object({
-  page_key: z.string().trim().min(1).max(400),
+  page_key: lineSchema(400).pipe(z.string().min(1)),
   page_url: z.url({ protocol: /^https?$/ }).max(2000),
-  page_title: z.string().trim().max(300).default(''),
+  page_title: lineSchema(300).default(''),
   parent_id: z.string().max(40).nullable().default(null),
   markdown: markdownSchema,
 })
@@ -35,7 +45,7 @@ export type CommentInput = z.infer<typeof commentInputSchema>
 
 export const commentEditSchema = z.object({ markdown: markdownSchema })
 
-export const renderInputSchema = z.object({ markdown: z.string().max(MARKDOWN_MAX) })
+export const renderInputSchema = z.object({ markdown: z.string().max(MARKDOWN_MAX).transform(tidy) })
 
 export const profileInputSchema = z.object({
   display_name: z

@@ -461,6 +461,16 @@ describe('moderation', () => {
     expect([403, 404]).toContain((await late).statusCode)
   })
 
+  test('stray control characters are dropped from what is stored', async () => {
+    const { app, person, post, admin } = await setup({ moderation: 'all' })
+    const made = await post(person('Anna'), 'Nice post!\0 Buy **watches**\u0007 here\r\nsecond line')
+    expect(made.statusCode).toBe(201)
+
+    const queue = await app.inject({ url: '/api/moderation/comments?q=watches', headers: admin.headers })
+    const [held] = queue.json<ModerationList>().comments
+    expect(held?.excerpt).toBe('Nice post! Buy watches here second line')
+  })
+
   test('a blocked owner no longer reads the queue', async () => {
     const { app, person, post, admin } = await setup()
     const owner = person('Olga', { origin: OWN })
@@ -775,6 +785,17 @@ describe('pictures', () => {
     const served = await app.inject({ url: stored.json<{ path: string }>().path })
     expect(served.rawPayload.length).toBeGreaterThan(300_000)
     expect((await sharp(served.rawPayload).metadata()).width).toBe(1600)
+
+    const again = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/images',
+        headers: { ...anna.headers, 'content-type': 'image/jpeg' },
+        payload: noisy,
+      })
+    const together = await Promise.all([again(), again(), again()])
+    expect(together.map((answer) => answer.statusCode).toSorted((a, b) => a - b)).toEqual([201, 429, 429])
+    expect((await again()).statusCode).toBe(201)
 
     const nested = await app.inject({
       method: 'POST',

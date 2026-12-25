@@ -135,7 +135,7 @@ person can still read and sign in but cannot write, edit or upload.
   AVIF). Each is converted in a short-lived process of its own, one at a time, so its memory is
   given back when it ends and it is the first to go if memory runs out; a large photo can need 600 MB for a moment. A long animation keeps only its first picture.
 - Limits per person: 8 comments or edits a minute and 150 a day (1 MB of text a day), 40 previews and
-  20 uploads a minute, and three seconds of processing a minute. Sign-in starts are limited per
+  20 uploads a minute (one at a time; the widget sends several pictures one after another), and three seconds of processing a minute. Sign-in starts are limited per
   visitor address, and notices to owners to 20 an hour per site.
 
 ## Settings

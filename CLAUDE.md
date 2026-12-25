@@ -14,4 +14,5 @@
   root, and add no dependency beyond Preact.
 - Before pushing: `pnpm fix`, `pnpm check`, `pnpm test`, `pnpm build`.
 - To try it by hand: `DEV_LOGIN=1 pnpm dev:backend`, then `node tryouts/seed.mjs http://localhost:3000 <setup token>`
-  and open `/demo` and `/admin/`.
+  and open `/demo` and `/admin/`. `node tryouts/widget.cjs http://localhost:3000` walks through the widget in a
+  browser (needs Playwright); run it when a reader-facing flow changed.

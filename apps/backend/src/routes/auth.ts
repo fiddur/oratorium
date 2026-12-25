@@ -180,9 +180,9 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       : page(reply, 200, devPage(row.state))
   })
 
-  app.post<{ Body: { state?: string; name?: string } }>('/auth/dev', (request, reply) => {
-    const row = pending(textOf(request.body.state))
-    const name = textOf(request.body.name)?.trim().slice(0, 60)
+  app.post<{ Body: { state?: string; name?: string } | undefined }>('/auth/dev', (request, reply) => {
+    const row = pending(textOf(request.body?.state))
+    const name = textOf(request.body?.name)?.trim().slice(0, 60)
     const chosen = row === undefined ? undefined : usableProvider(deps, row.provider_id)
 
     if (row === undefined || name === undefined || name === '' || chosen?.kind !== 'dev') {

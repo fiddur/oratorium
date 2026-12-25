@@ -147,6 +147,8 @@ None of it has been tried against a real server yet, Aurboda included. A server 
 
 ## Suggested order of work
 
+Written before the decision above. Steps 1 and 2 and the ratings are done; step 2 was built with permission to post as well, not read-only.
+
 1. **First version as mocked.** Sign-in through the configured providers, threads, history, moderation. Each comment records where it came from and each person whether they are local or remote, so later steps need no data change.
 2. **Sign in with a fediverse account.** One more provider kind: the commenter types their server, Oratorium registers itself there and asks for read-only access to the profile.
 3. **Webmention.** Receiving, checking and listing mentions.

@@ -10,12 +10,15 @@ what the owner asked for, how the work was run, and what is left.
 - `main` is the first release: comments, moderation, OpenID Connect and Facebook sign-in, the admin
   pages. Its image is `ghcr.io/fiddur/oratorium:main`. It has neither ratings nor the fediverse
   step.
-- `develop` has two more merged pull requests: star ratings (36) and the fediverse step (37). The
+- `develop` has two more code pull requests, star ratings (36) and the fediverse step (37), plus
+  the one that added this file (38). The
   fediverse step was merged after four review rounds; the fourth reviewer approved it for
   `develop` and listed what should be fixed before it goes to `main` (next section).
 - No pull request into `develop` or `main` is open, and nothing is waiting on a reviewer. Thirteen
   old bot pull requests against `master` are still open; they concern the old code and are the
   owner's to close.
+- When this was written `main` was at `0460261` (pull request 35) and `develop` at `3356af5` (pull
+  request 37), with this file's commit to follow.
 - Nothing has been deployed by Claude; the owner deploys from the image.
 
 What to do next, in this order:
@@ -95,8 +98,8 @@ the fediverse step are on `develop`.
   walk-throughs).
 - `develop` takes pull requests. `main` is the release; a push to either builds
   `ghcr.io/fiddur/oratorium:develop` or `:main` (public, amd64 only).
-- `master` is still the repository's default branch and holds the old code. Changing the default to
-  `main` or `develop` is a setting only the owner can change.
+- The default branch is `main`. `master` still exists and holds the old code; the thirteen bot
+  pull requests point at it.
 - Deploy: the compose file in the README, one folder mounted at `/data` and writable by user 1000.
   It holds the SQLite file, pictures and avatars. The setup token for the first admin is printed
   in the log.
@@ -180,14 +183,14 @@ notes are copied to `docs/fediverse-notes.md` as they stood on 25 December 2026.
 1. In the new Claude account, connect GitHub and give Claude access to `fiddur/oratorium`.
    `fiddur/byggvir` and `fiddur/aurboda` are useful to attach when the work touches them.
 2. Create a project and paste the instructions below into it.
-3. Start a session on the repository and open with something like the first message below. The
-   repository's default branch is still `master`, which holds the old code and none of these
-   files: the work is on `develop`.
+3. Start a session on the repository and open with something like the first message below. A new
+   session starts on the default branch `main`, which is the first release and has neither these
+   files nor ratings or the fediverse step: the work is on `develop`.
 
 Project instructions to paste:
 
 > Oratorium is my self-hosted comment server (`fiddur/oratorium`). Check out the `develop` branch
-> (the default branch `master` is the old code) and read `docs/handover.md`, `CLAUDE.md` and
+> (the default branch `main` is the last release and lacks `docs/handover.md`) and read `docs/handover.md`, `CLAUDE.md` and
 > `README.md` before doing anything. Work goes to `develop` as pull requests;
 > nothing goes to `main` unless I say so. Have every pull request reviewed by a fresh, sceptical
 > reviewer agent that runs the code, and merge on its approval once CI is green. Be concise, and

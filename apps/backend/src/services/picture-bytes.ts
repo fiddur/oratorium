@@ -17,7 +17,7 @@ export const kindOf = (bytes: Buffer): Kind | undefined => KINDS.find(([, matche
 
 const REPEATED = new Set(['IDAT'])
 
-const ONCE = new Set(['IHDR', 'PLTE', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'pHYs', 'eXIf', 'IEND'])
+const ONCE = new Set(['IHDR', 'PLTE', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'pHYs', 'eXIf', 'IEND'])
 
 const SMALL_CHUNK = 100_000
 

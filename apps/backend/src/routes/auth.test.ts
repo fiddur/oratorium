@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest'
 
 import { countOf } from '../db/count.ts'
 import { login } from '../db/schema.ts'
+import { signInWith } from '../services/accounts.ts'
 import { HOST, testApp } from '../testing/harness.ts'
 
 const OWN = 'https://comments.example.org'
@@ -293,5 +294,20 @@ describe('signing in', () => {
       expect((await start(`198.51.${Math.floor(round / 250)}.${round % 250}`)).statusCode).toBe(201)
     }
     expect(countOf(deps.db, login, undefined)).toBe(5000)
+  })
+
+  test('a name from the provider is cleaned before it is shown', () => {
+    const { deps } = testApp()
+    const named = (name: string | null) =>
+      signInWith(deps, 'test', {
+        subject: String(name),
+        name,
+        email: 'anna@example.org',
+        avatar_url: null,
+      }).display_name
+
+    expect(named('Anna\u202Enimda\nline2\u0007')).toBe('Anna nimda line2')
+    expect(named('\u200b\u202e')).toBe('Guest')
+    expect(named(null)).toBe('Guest')
   })
 })

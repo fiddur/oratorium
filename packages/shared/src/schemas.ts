@@ -1,11 +1,20 @@
 import { z } from 'zod'
 
-import { MARKDOWN_MAX, moderationModes, notifyModes, providerKinds, roles, SLUG_RE } from './constants.ts'
+import {
+  MARKDOWN_MAX,
+  moderationModes,
+  NAME_UNSAFE,
+  notifyModes,
+  providerKinds,
+  RESERVED_IDS,
+  roles,
+  SLUG_RE,
+} from './constants.ts'
 
 const slugSchema = z
   .string()
   .regex(SLUG_RE)
-  .refine((value) => value !== 'new')
+  .refine((value) => !RESERVED_IDS.includes(value))
 
 const markdownSchema = z.string().trim().min(1).max(MARKDOWN_MAX)
 
@@ -35,7 +44,7 @@ export const profileInputSchema = z.object({
     .min(1)
     .max(60)
     .regex(/[\p{L}\p{N}]/u)
-    .regex(/^[^\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/u),
+    .regex(new RegExp(`^[^${NAME_UNSAFE}]*$`, 'u')),
 })
 
 export const loginStartSchema = z.object({

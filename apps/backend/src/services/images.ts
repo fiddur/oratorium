@@ -84,16 +84,17 @@ const inChild = (bytes: Buffer, avatar: boolean): Promise<Converted | undefined>
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     })
     const timer = setTimeout(() => child.kill('SIGKILL'), CONVERT_MS)
-    const made: { answer?: Converted | undefined } = {}
-
-    child.on('message', (message: unknown) => {
-      made.answer = convertedOf(message)
-    })
-    child.on('error', () => child.kill('SIGKILL'))
-    child.on('exit', () => {
+    const settle = (answer: Converted | undefined): void => {
       clearTimeout(timer)
-      resolve(made.answer)
+      resolve(answer)
+    }
+
+    child.once('message', (message: unknown) => settle(convertedOf(message)))
+    child.once('error', () => {
+      child.kill('SIGKILL')
+      settle(undefined)
     })
+    child.once('close', () => settle(undefined))
     child.send({ bytes, avatar }, () => undefined)
   })
 

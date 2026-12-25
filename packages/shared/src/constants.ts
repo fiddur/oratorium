@@ -2,6 +2,10 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
 
 export const MARKDOWN_MAX = 20_000
 
+export const NAME_UNSAFE = String.raw`\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2028\u2029\u2066-\u2069`
+
+export const RESERVED_IDS = ['new', 'start']
+
 export const moderationModes = ['open', 'first', 'all'] as const
 
 export const notifyModes = ['none', 'held', 'all'] as const

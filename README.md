@@ -133,8 +133,7 @@ person can still read and sign in but cannot write, edit or upload.
   Drawings over 300 kB, very wide tables and very deep nesting are turned away before that. Photos must
   be JPEG, PNG, WebP, GIF or AVIF, told apart by their first bytes, at most 50 megapixels (16 for
   AVIF). Each is converted in a short-lived process of its own, one at a time, so its memory is
-  given back when it ends and it is the first to go if memory runs out; a large photo can need half
-  a gigabyte for a moment. A long animation keeps only its first picture.
+  given back when it ends and it is the first to go if memory runs out; a large photo can need 600 MB for a moment. A long animation keeps only its first picture.
 - Limits per person: 8 comments or edits a minute and 150 a day (1 MB of text a day), 40 previews and
   20 uploads a minute, and three seconds of processing a minute. Sign-in starts are limited per
   visitor address, and notices to owners to 20 an hour per site.

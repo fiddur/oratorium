@@ -750,6 +750,41 @@ describe('pictures', () => {
     expect(tagged.statusCode).toBe(201)
   }, 30_000)
 
+  test('a detailed photo comes back whole, and only pictures are read as uploads', async () => {
+    const { app, person } = await setup()
+    const anna = person('Anna')
+    const noisy = await sharp({
+      create: {
+        width: 2400,
+        height: 1800,
+        channels: 3,
+        background: 'teal',
+        noise: { type: 'gaussian', mean: 128, sigma: 60 },
+      },
+    })
+      .jpeg({ quality: 90 })
+      .toBuffer()
+    const stored = await app.inject({
+      method: 'POST',
+      url: '/api/images',
+      headers: { ...anna.headers, 'content-type': 'image/jpeg' },
+      payload: noisy,
+    })
+    expect(stored.statusCode).toBe(201)
+
+    const served = await app.inject({ url: stored.json<{ path: string }>().path })
+    expect(served.rawPayload.length).toBeGreaterThan(300_000)
+    expect((await sharp(served.rawPayload).metadata()).width).toBe(1600)
+
+    const nested = await app.inject({
+      method: 'POST',
+      url: '/api/images',
+      headers: { ...anna.headers, 'content-type': 'application/json' },
+      payload: `${'['.repeat(100_000)}${']'.repeat(100_000)}`,
+    })
+    expect(nested.statusCode).toBe(415)
+  }, 30_000)
+
   test('a long animation keeps only its first picture, and a huge AVIF is refused', async () => {
     const { app, person } = await setup()
     const anna = person('Anna')

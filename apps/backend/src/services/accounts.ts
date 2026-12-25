@@ -1,5 +1,6 @@
 import type { Me } from '@oratorium/shared'
 
+import { NAME_UNSAFE } from '@oratorium/shared'
 import { and, eq, gt, lte } from 'drizzle-orm'
 
 import type { Config } from '../config.ts'
@@ -82,7 +83,13 @@ export const endSession = ({ db }: Deps, token: string): void => {
     .run()
 }
 
-const nameOf = (profile: Profile): string => (profile.name?.trim() || 'Guest').slice(0, 60)
+const UNSAFE = new RegExp(`[${NAME_UNSAFE}]+`, 'gu')
+
+const nameOf = (profile: Profile): string => {
+  const name = (profile.name ?? '').replaceAll(UNSAFE, ' ').replaceAll(/\s+/g, ' ').trim().slice(0, 60)
+
+  return /[\p{L}\p{N}]/u.test(name) ? name : 'Guest'
+}
 
 export const signInWith = ({ db, now }: Deps, providerId: string, profile: Profile): Account => {
   const at = now().toISOString()

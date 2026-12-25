@@ -22,7 +22,13 @@ const ADMIN_POLICY =
 
 export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = {}) => {
   const { config } = deps
-  const app = Fastify({ logger, trustProxy: (_address, hop) => hop < 1, bodyLimit: 200_000 })
+  const app = Fastify({
+    logger,
+    trustProxy: (_address, hop) => hop < 1,
+    bodyLimit: 200_000,
+    requestTimeout: 120_000,
+    connectionTimeout: 150_000,
+  })
 
   app.setErrorHandler<FastifyError>((error, request, reply) => {
     const status = error.statusCode ?? 500

@@ -12,6 +12,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { z } from 'zod'
 
 import type { Deps } from '../deps.ts'
+import type { Account } from '../services/accounts.ts'
 import type { WriteError } from '../services/comments.ts'
 
 import { bearerOf, bodyOf, fail, originOk, textOf, viewerOf } from '../http.ts'
@@ -56,6 +57,12 @@ const BYTES_A_DAY = 1_000_000
 const NOTICES_AN_HOUR = 20
 
 const UPLOADS_A_MINUTE = 20
+
+const UPLOADS_AT_ONCE = 8
+
+const SIGN_IN: [number, string] = [401, 'sign_in']
+
+const PICTURE_TYPE = /^image\/|^application\/octet-stream$/
 
 const UPLOAD_STATUS = { unsupported: 415, quota: 413, rate: 429 }
 
@@ -239,12 +246,28 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     return mayWrite(accountId, at) && mayWriteToday(accountId, at)
   }
 
+  const uploading = new Set<string>()
+
+  const uploadRefusal = (request: FastifyRequest, viewer: Account): [number, string] | undefined => {
+    if (viewer.blocked_at !== null) return [403, 'blocked']
+    if (!PICTURE_TYPE.test(request.headers['content-type'] ?? '')) return [415, 'unsupported']
+    if (uploading.has(viewer.id) || uploading.size >= UPLOADS_AT_ONCE) return [429, 'rate']
+
+    return mayUpload(viewer.id, now().getTime()) ? undefined : [429, 'rate']
+  }
+
   const uploaderFirst = (request: FastifyRequest, reply: FastifyReply, done: () => void): void => {
     const viewer = viewerOf(request, deps)
-    if (viewer === undefined) void fail(reply, 401, 'sign_in')
-    else if (viewer.blocked_at !== null) void fail(reply, 403, 'blocked')
-    else if (!mayUpload(viewer.id, now().getTime())) void fail(reply, 429, 'rate')
-    else done()
+    const refusal = viewer === undefined ? SIGN_IN : uploadRefusal(request, viewer)
+    if (viewer === undefined || refusal !== undefined) {
+      void fail(reply, ...(refusal ?? SIGN_IN))
+
+      return
+    }
+
+    uploading.add(viewer.id)
+    reply.raw.once('close', () => uploading.delete(viewer.id))
+    done()
   }
 
   app.post(

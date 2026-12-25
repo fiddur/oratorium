@@ -78,9 +78,10 @@ const answer = async (job: unknown): Promise<Converted | undefined> => {
 
 goFirstWhenMemoryRunsOut()
 
+process.once('disconnect', () => process.exit(0))
+
 process.once('message', (job: unknown) => {
   void answer(job).then((made) => {
-    process.send?.(made ?? null)
-    process.disconnect()
+    process.send?.(made ?? null, undefined, undefined, () => process.exit(0))
   })
 })

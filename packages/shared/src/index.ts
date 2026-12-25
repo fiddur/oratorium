@@ -163,6 +163,7 @@ export {
   commentStatuses,
   MARKDOWN_MAX,
   moderationModes,
+  NAME_UNSAFE,
   notifyModes,
   providerKinds,
   roles,

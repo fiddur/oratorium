@@ -1,13 +1,13 @@
 import type { Fediverse } from '@oratorium/shared'
 
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, ne, sql } from 'drizzle-orm'
 
 import type { Database } from '../db/client.ts'
 import type { Deps } from '../deps.ts'
-import type { Actor, Sent } from './mastodon.ts'
+import type { Actor, Posted, Sent } from './mastodon.ts'
 
 import { comment, commentVersion, fediApp, fediLink, fediStatus, page, site } from '../db/schema.ts'
-import { deleteStatus, editStatus, postStatus, registerApp, revoke } from './mastodon.ts'
+import { appAlive, deleteStatus, editStatus, postStatus, registerApp, revoke } from './mastodon.ts'
 
 type Needs = Pick<Deps, 'db' | 'config' | 'now' | 'fetch' | 'public_host' | 'warn' | 'wait'>
 
@@ -27,6 +27,12 @@ const RETRY_MS = [3000, 15_000]
 
 const FIRST_CHECK_MS = 2 * 60_000
 
+const CHECK_APP_MS = 6 * 3_600_000
+
+const RESUME_MS = 3_600_000
+
+const RESUMED_AT_A_TIME = 10
+
 export const appOf = (db: Database, host: string, redirect_uri: string): AppRow | undefined =>
   db
     .select()
@@ -34,21 +40,39 @@ export const appOf = (db: Database, host: string, redirect_uri: string): AppRow 
     .where(and(eq(fediApp.host, host), eq(fediApp.redirect_uri, redirect_uri)))
     .get()
 
+const stillThere = async (deps: Needs, app: AppRow): Promise<boolean> => {
+  const at = deps.now()
+  if (at.getTime() - Date.parse(app.checked_at) < CHECK_APP_MS) return true
+
+  const alive = await appAlive(deps, app.host, app)
+  if (alive === true) {
+    deps.db
+      .update(fediApp)
+      .set({ checked_at: at.toISOString() })
+      .where(and(eq(fediApp.host, app.host), eq(fediApp.redirect_uri, app.redirect_uri)))
+      .run()
+  }
+
+  return alive !== false
+}
+
 export const appFor = async (
   deps: Needs,
   host: string,
   redirect_uri: string,
 ): Promise<AppRow | undefined> => {
   const known = appOf(deps.db, host, redirect_uri)
-  if (known !== undefined) return known
+  if (known !== undefined && (await stillThere(deps, known))) return known
 
   const made = await registerApp(deps, host, redirect_uri)
   if (made === undefined) return undefined
 
+  await appAlive(deps, host, made)
+  const at = deps.now().toISOString()
   deps.db
     .insert(fediApp)
-    .values({ host, redirect_uri, ...made, created_at: deps.now().toISOString() })
-    .onConflictDoNothing()
+    .values({ host, redirect_uri, ...made, checked_at: at, created_at: at })
+    .onConflictDoUpdate({ target: [fediApp.host, fediApp.redirect_uri], set: { ...made, checked_at: at } })
     .run()
 
   return appOf(deps.db, host, redirect_uri)
@@ -92,8 +116,9 @@ export const dropLink = async (deps: Needs, accountId: string): Promise<void> =>
 
   deps.db.delete(fediLink).where(eq(fediLink.account_id, accountId)).run()
 
-  const app = deps.db.select().from(fediApp).where(eq(fediApp.host, link.host)).get()
-  if (app !== undefined) await revoke(deps, link.host, app, link.access_token)
+  for (const app of deps.db.select().from(fediApp).where(eq(fediApp.host, link.host)).all()) {
+    await revoke(deps, link.host, app, link.access_token)
+  }
 }
 
 export const statusOf = (db: Database, commentId: string): StatusRow | undefined =>
@@ -102,11 +127,14 @@ export const statusOf = (db: Database, commentId: string): StatusRow | undefined
 export const plainOf = (markdown: string): string =>
   markdown
     .slice(0, READ_CHARS)
-    .replaceAll(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replaceAll(/\[([^\]]*)\]\(([^)\s]*)[^)]*\)/g, '$1 $2')
+    .replaceAll(/!\[[^\][]*\]\([^()]*\)/g, '')
+    .replaceAll(/\[([^\][]*)\]\(([^()\s]*)(?:\s[^()]*)?\)/g, '$1 $2')
     .replaceAll(/^[ \t]*(#{1,6}|>+)[ \t]?/gm, '')
     .replaceAll(/\*\*|__|~~|`/g, '')
-    .replaceAll(/(^|[^\w@/.])@(?![\w.-]+@[\w-]+\.)(?=\w)/g, '$1@\u200b')
+    .replaceAll(
+      /(@[\w.-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8})|@(?=\w)/g,
+      (_whole, handle: string | undefined) => handle ?? '@\u200b',
+    )
     .replaceAll(/[ \t]+\n/g, '\n')
     .replaceAll(/\n{3,}/g, '\n\n')
     .trim()
@@ -209,7 +237,7 @@ const planFor = (deps: Needs, commentId: string): Plan | 'never' | undefined => 
       markdown: found.markdown,
       rating: found.ratings ? found.rating : null,
       page_url: found.page_url,
-      mention: above === undefined || threaded ? undefined : above.handle,
+      mention: above === undefined || above.handle === link.handle ? undefined : above.handle,
       max_characters: link.max_characters,
     }),
   }
@@ -237,22 +265,46 @@ const share = async (deps: Needs, commentId: string): Promise<void> => {
     return
   }
 
+  await keep(deps, commentId, plan, sent)
+}
+
+const keep = async (
+  deps: Needs,
+  commentId: string,
+  { link, known, body }: Plan,
+  sent: Posted,
+): Promise<void> => {
+  const still = due(deps.db, commentId)
+  if (still === undefined || still.comment.removed_at !== null) {
+    if (known === undefined) await deleteStatus(deps, link.host, link.access_token, sent.id)
+
+    return
+  }
+
   const at = deps.now()
   const values = { body, uri: sent.uri, url: sent.url, status_id: sent.id }
 
-  deps.db
-    .insert(fediStatus)
-    .values({
-      comment_id: commentId,
-      kind: 'posted',
-      host: link.host,
-      handle: link.handle,
-      ...values,
-      next_check_at: new Date(at.getTime() + FIRST_CHECK_MS).toISOString(),
-      created_at: at.toISOString(),
-    })
-    .onConflictDoUpdate({ target: fediStatus.comment_id, set: values })
-    .run()
+  deps.db.transaction((tx) => {
+    const twin = tx
+      .select({ comment_id: fediStatus.comment_id })
+      .from(fediStatus)
+      .where(and(eq(fediStatus.uri, sent.uri), ne(fediStatus.comment_id, commentId)))
+      .get()
+    if (twin !== undefined) tx.delete(comment).where(eq(comment.id, twin.comment_id)).run()
+
+    tx.insert(fediStatus)
+      .values({
+        comment_id: commentId,
+        kind: 'posted',
+        host: link.host,
+        handle: link.handle,
+        ...values,
+        next_check_at: new Date(at.getTime() + FIRST_CHECK_MS).toISOString(),
+        created_at: at.toISOString(),
+      })
+      .onConflictDoUpdate({ target: fediStatus.comment_id, set: values })
+      .run()
+  })
 }
 
 export const syncShare = async (deps: Needs, commentId: string): Promise<void> => {
@@ -272,6 +324,27 @@ export const syncShare = async (deps: Needs, commentId: string): Promise<void> =
   }
 
   if (again.delete(commentId)) await syncShare(deps, commentId)
+}
+
+export const resumeShares = async (deps: Needs): Promise<void> => {
+  const since = new Date(deps.now().getTime() - RESUME_MS).toISOString()
+  const waiting = deps.db
+    .select({ id: comment.id })
+    .from(comment)
+    .leftJoin(fediStatus, eq(fediStatus.comment_id, comment.id))
+    .where(
+      and(
+        eq(comment.share, true),
+        eq(comment.status, 'visible'),
+        isNull(comment.removed_at),
+        isNull(fediStatus.comment_id),
+        gt(comment.created_at, since),
+      ),
+    )
+    .limit(RESUMED_AT_A_TIME)
+    .all()
+
+  for (const row of waiting) await syncShare(deps, row.id)
 }
 
 export interface Shared {

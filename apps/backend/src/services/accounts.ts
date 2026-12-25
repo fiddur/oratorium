@@ -133,18 +133,21 @@ export const signInWith = ({ db, now }: Deps, providerId: string, profile: Profi
   return made
 }
 
+export const ownerOf = (db: Database, providerId: string, subject: string): string | undefined =>
+  db
+    .select({ account_id: identity.account_id })
+    .from(identity)
+    .where(and(eq(identity.provider_id, providerId), eq(identity.subject, subject)))
+    .get()?.account_id
+
 export const attach = (
   { db, now }: Deps,
   accountId: string,
   providerId: string,
   subject: string,
 ): Account | undefined => {
-  const owner = db
-    .select({ account_id: identity.account_id })
-    .from(identity)
-    .where(and(eq(identity.provider_id, providerId), eq(identity.subject, subject)))
-    .get()
-  if (owner !== undefined && owner.account_id !== accountId) return undefined
+  const owner = ownerOf(db, providerId, subject)
+  if (owner !== undefined && owner !== accountId) return undefined
 
   const found = accountOf(db, accountId)
   if (found === undefined || found.kind !== 'local') return undefined

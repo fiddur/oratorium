@@ -132,7 +132,10 @@ const fixed = {
     response.writeHead(302, { location: target.toString() })
     response.end()
   },
-  '/oauth/token': (request, response, fields) => send(response, 200, { access_token: `tok-${fields.code}` }),
+  '/oauth/token': (request, response, fields) =>
+    send(response, 200, {
+      access_token: fields.grant_type === 'client_credentials' ? 'tok-app' : `tok-${fields.code}`,
+    }),
   '/oauth/revoke': (request, response) => send(response, 200, {}),
   '/api/v1/accounts/verify_credentials': (request, response) => {
     const who = tokenOf(request)

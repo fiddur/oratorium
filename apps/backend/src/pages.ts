@@ -145,7 +145,7 @@ export const serverPage = ({ state, provider, problem }: ServerView): string =>
           ${provider.label} accounts live on many servers. Type yours, or your whole handle.
         </p>
       </div>
-      <form class="list" method="get" action="/auth/start/${provider.id}">
+      <form class="list" method="post" action="/auth/start/${provider.id}">
         <input type="hidden" name="state" value="${state}" />
         <label
           >Your server or handle

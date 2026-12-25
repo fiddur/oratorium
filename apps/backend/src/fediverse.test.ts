@@ -5,9 +5,9 @@ import { describe, expect, test, vi } from 'vitest'
 
 import type { Deps } from './deps.ts'
 
-import { fediLink, fediStatus } from './db/schema.ts'
-import { checkReplies, nextCheck, textOfHtml } from './services/fedi-replies.ts'
-import { plainOf, statusText } from './services/fediverse.ts'
+import { fediLink, fediStatus, identity, comment as stored } from './db/schema.ts'
+import { checkReplies, createMemory, nextCheck, textOfHtml } from './services/fedi-replies.ts'
+import { plainOf, resumeShares, statusText } from './services/fediverse.ts'
 import { HOST, testApp } from './testing/harness.ts'
 import { fakeMastodon } from './testing/mastodon.ts'
 
@@ -57,17 +57,23 @@ const setup = async (site: Record<string, unknown> = {}, overrides: Partial<Deps
       })
     ).json<{ ticket: string; state: string }>()
 
-  const through = async (name: string, server: string, who?: Who) => {
-    const { ticket, state } = await ticketFor(who)
-    const onward = await app.inject({
-      url: `/auth/start/mastodon?state=${state}&server=${encodeURIComponent(server)}`,
+  const start = (state: string, server: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/auth/start/mastodon',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ state, server }).toString(),
     })
+
+  const through = async (name: string, server: string, who?: Who, claimer: Who | undefined = who) => {
+    const { ticket, state } = await ticketFor(who)
+    const onward = await start(state, server)
     const done = await app.inject({ url: `/auth/mastodon/callback?state=${state}&code=${name}` })
     const code = /data-pass="[^."]+\.([^"]+)"/.exec(done.body)?.[1] ?? ''
     const claimed = await app.inject({
       method: 'POST',
       url: '/api/auth/claim',
-      headers: { origin: HOST },
+      headers: claimer?.headers ?? { origin: HOST },
       payload: { ticket, code },
     })
 
@@ -109,7 +115,8 @@ const setup = async (site: Record<string, unknown> = {}, overrides: Partial<Deps
     made.clock.at += ms
   }
 
-  const read = () => checkReplies(made.deps, () => true)
+  const memory = createMemory()
+  const read = () => checkReplies(made.deps, () => true, memory)
 
   const queue = async (status: string) =>
     (
@@ -127,12 +134,12 @@ const setup = async (site: Record<string, unknown> = {}, overrides: Partial<Deps
       )
     })
 
-  return { ...made, fedi, admin, through, signIn, post, thread, later, read, queue, warnings, sent }
+  return { ...made, fedi, admin, start, through, signIn, post, thread, later, read, queue, warnings, sent }
 }
 
 describe('signing in with a fediverse account', () => {
   test('asks for the server, introduces itself once and remembers the account', async () => {
-    const { app, fedi, through, signIn, deps } = await setup()
+    const { app, fedi, start, through, signIn, deps } = await setup()
     const ticket = await app.inject({
       method: 'POST',
       url: '/api/auth/tickets',
@@ -145,7 +152,7 @@ describe('signing in with a fediverse account', () => {
     expect(asked.statusCode).toBe(200)
     expect(asked.body).toContain('name="server"')
 
-    const odd = await app.inject({ url: `/auth/start/mastodon?state=${state}&server=localhost` })
+    const odd = await start(state, 'localhost')
     expect(odd.statusCode).toBe(400)
     expect(odd.body).toContain('does not look like a server name')
 
@@ -166,7 +173,7 @@ describe('signing in with a fediverse account', () => {
   })
 
   test('only reaches servers on the public internet', async () => {
-    const { app, fedi } = await setup({}, { public_host: () => Promise.resolve(false) })
+    const { app, fedi, start } = await setup({}, { public_host: () => Promise.resolve(false) })
     const ticket = await app.inject({
       method: 'POST',
       url: '/api/auth/tickets',
@@ -174,7 +181,10 @@ describe('signing in with a fediverse account', () => {
       payload: { site_id: 'blog' },
     })
     const { state } = ticket.json<{ state: string }>()
-    const refused = await app.inject({ url: `/auth/start/mastodon?state=${state}&server=intranet.example` })
+    const refused = await start(state, 'intranet.example')
+    const linked = await app.inject({ url: `/auth/start/mastodon?state=${state}&server=social.example` })
+    expect(linked.body).toContain('name="server"')
+    expect(linked.body).not.toContain('http-equiv')
 
     expect(refused.statusCode).toBe(400)
     expect(refused.body).toContain('name="server"')
@@ -206,6 +216,71 @@ describe('signing in with a fediverse account', () => {
 
     const dropped = await app.inject({ method: 'DELETE', url: '/api/me/fediverse', headers: maria.headers })
     expect(dropped.json<Session['me']>().fediverse).toBeNull()
+  })
+})
+
+describe('what a server or a stranger cannot do with sign-in', () => {
+  test('a connect link sent to someone else gives the sender nothing', async () => {
+    const { app, deps, person, through, thread } = await setup()
+    const mallory = person('Mallory')
+    const stranger = await through('victim', 'social.example', mallory, { headers: { origin: HOST } })
+    expect(stranger.done.statusCode).toBe(200)
+    expect(stranger.claimed.statusCode).toBe(401)
+    expect(deps.db.select().from(fediLink).all()).toHaveLength(0)
+    expect(deps.db.select().from(identity).where(eq(identity.provider_id, 'mastodon')).all()).toHaveLength(0)
+    expect((await thread(mallory)).me?.fediverse).toBeNull()
+
+    const unclaimed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/tickets',
+      headers: mallory.headers,
+      payload: { site_id: 'blog', connect: true },
+    })
+    const { state } = unclaimed.json<{ state: string }>()
+    await app.inject({
+      method: 'POST',
+      url: '/auth/start/mastodon',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ state, server: 'social.example' }).toString(),
+    })
+    await app.inject({ url: `/auth/mastodon/callback?state=${state}&code=victim` })
+    expect(deps.db.select().from(fediLink).all()).toHaveLength(0)
+
+    const other = person('Olle')
+    const wrong = await through('victim', 'social.example', mallory, other)
+    expect(wrong.claimed.statusCode).toBe(401)
+    expect(deps.db.select().from(fediLink).all()).toHaveLength(0)
+  })
+
+  test('a server that forgot Oratorium is introduced to it again', async () => {
+    const { fedi, signIn, later } = await setup()
+    await signIn('anna')
+    expect(fedi.state.apps).toBe(1)
+
+    await signIn('bo')
+    expect(fedi.state.apps).toBe(1)
+
+    fedi.state.forgotten = true
+    later(7 * 3_600_000)
+    const cia = await signIn('cia')
+    expect(fedi.state.apps).toBe(2)
+    expect(cia.me.fediverse?.handle).toBe('cia@example.social')
+  })
+
+  test('a user name that is more than a name is refused', async () => {
+    const { fedi, through, deps } = await setup()
+    fedi.state.username = 'x @victim@mastodon.social hi'
+    const { done } = await through('anna', 'social.example')
+
+    expect(done.statusCode).toBe(502)
+    expect(deps.db.select().from(fediLink).all()).toHaveLength(0)
+  })
+
+  test('a handle is found behind the redirect a split setup uses', async () => {
+    const { through } = await setup()
+    const { onward } = await through('anna', '@anna@handles.example')
+
+    expect(onward.body).toContain('https://social.example/oauth/authorize')
   })
 })
 
@@ -284,7 +359,7 @@ describe('posting from the person’s own account', () => {
     await post(bo, '@Anna thanks', { parent_id: top.id })
     await sent(2)
     expect(fedi.statuses[1]?.in_reply_to_id).toBe('s1')
-    expect(fedi.statuses[1]?.status.startsWith('@\u200bAnna thanks')).toBe(true)
+    expect(fedi.statuses[1]?.status.startsWith('@anna@example.social\n\n@\u200bAnna thanks')).toBe(true)
 
     await post(cia, 'Me too', { parent_id: top.id })
     await sent(3)
@@ -311,6 +386,63 @@ describe('posting from the person’s own account', () => {
       ),
     )
     expect(fedi.statuses).toHaveLength(0)
+
+    fedi.state.down = false
+    fedi.state.refuse = true
+    const before = fedi.asked.length
+    await post(anna, 'Not allowed')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(fedi.asked.slice(before).filter((line) => line.startsWith('POST'))).toHaveLength(1)
+  })
+
+  test('a comment deleted while its post is on the way takes the post down again', async () => {
+    const { app, fedi, signIn, post, deps } = await setup()
+    const anna = await signIn('anna')
+    fedi.state.hold_posts = true
+    const made = (await post(anna, 'Changed my mind')).json<Comment>()
+    await settled(() => expect(fedi.statuses).toHaveLength(1))
+
+    await app.inject({ method: 'DELETE', url: `/api/comments/${made.id}`, headers: anna.headers })
+    fedi.release()
+    await settled(() => expect(fedi.statuses).toHaveLength(0))
+    expect(deps.db.select().from(fediStatus).all()).toHaveLength(0)
+  })
+
+  test('a reply read back while it is being posted does not show twice', async () => {
+    const { fedi, signIn, post, thread, later, read, sent } = await setup()
+    const anna = await signIn('anna')
+    const bo = await signIn('bo')
+    const top = (await post(anna, 'Top')).json<Comment>()
+    await sent(1)
+
+    fedi.state.hold_posts = true
+    await post(bo, 'Mine', { parent_id: top.id })
+    await settled(() => expect(fedi.statuses).toHaveLength(2))
+    later(3 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(3)
+
+    fedi.release()
+    await sent(2)
+    const shown = (await thread()).comments
+    expect(shown).toHaveLength(2)
+    expect(shown[1]?.author?.name).toBe('Bo')
+    expect(shown[1]?.fediverse_url).toBe('https://social.example/@bo/s2')
+  })
+
+  test('a post left unsent by a restart is sent on the next pass', async () => {
+    const { fedi, signIn, post, deps, sent } = await setup()
+    const anna = await signIn('anna')
+    fedi.state.down = true
+    const made = (await post(anna, 'Half way')).json<Comment>()
+    await settled(() =>
+      expect(deps.db.select().from(stored).where(eq(stored.id, made.id)).get()?.share).toBe(false),
+    )
+
+    deps.db.update(stored).set({ share: true }).where(eq(stored.id, made.id)).run()
+    fedi.state.down = false
+    await resumeShares(deps)
+    await sent(1)
   })
 })
 
@@ -428,6 +560,154 @@ describe('replies from the fediverse', () => {
     ])
   })
 
+  test('are tried again later when their own server is away, and only believed as the right kind of document', async () => {
+    const { fedi, signIn, post, thread, later, read, sent } = await setup()
+    const anna = await signIn('anna')
+    await post(anna, 'Top')
+    await sent(1)
+
+    fedi.replies.set('s1', [fedi.reply('r1', 'erik', '<p>Patience</p>')])
+    fedi.state.origin_down = true
+    for (const _round of [1, 2, 3, 4]) {
+      later(26 * 3_600_000)
+      await read()
+    }
+    expect((await thread()).comments).toHaveLength(1)
+
+    fedi.state.origin_down = false
+    fedi.state.origin_type = 'application/octet-stream'
+    later(26 * 3_600_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(1)
+
+    fedi.state.origin_type = 'application/activity+json'
+    later(26 * 3_600_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(2)
+  })
+
+  test('that cannot be shown do not keep others out', async () => {
+    const { fedi, signIn, post, thread, later, read, sent } = await setup()
+    const anna = await signIn('anna')
+    await post(anna, 'Top')
+    await sent(1)
+
+    const empty = Array.from({ length: 40 }, (_, index) => fedi.reply(`e${index}`, 'erik', '<p>@anna</p>'))
+    fedi.replies.set('s1', [...empty, fedi.reply('r1', 'frida', '<p>Real words</p>')])
+    later(3 * 60_000)
+    await read()
+    later(6 * 60_000)
+    await read()
+
+    expect((await thread()).comments.map((comment) => comment.html)).toEqual([
+      '<p>Top</p>',
+      '<p>Real words</p>',
+    ])
+  })
+
+  test('are one person whichever server relays them, so a block holds', async () => {
+    const { app, fedi, admin, signIn, post, thread, later, read, queue, sent } = await setup()
+    const anna = await signIn('anna')
+    const cia = await signIn('cia', 'other.example')
+    await post(anna, 'Top')
+    await post(cia, 'Another top')
+    await sent(2)
+
+    const local = {
+      ...fedi.reply('r1', 'gun', '<p>First</p>'),
+      uri: 'https://social.example/statuses/r1',
+      url: 'https://social.example/@gun/r1',
+      account: {
+        id: 'u-gun',
+        username: 'gun',
+        acct: 'gun',
+        display_name: 'Gun',
+        url: 'https://social.example/@gun',
+      },
+    }
+    fedi.replies.set('s1', [local])
+    later(3 * 60_000)
+    await read()
+    const first = (await queue('all')).find((entry) => entry.author?.name === 'Gun')
+    await app.inject({
+      method: 'POST',
+      url: `/api/admin/people/${first?.author?.id ?? ''}/block`,
+      headers: admin.headers,
+      payload: { note: 'spam', hide_comments: true },
+    })
+
+    fedi.origin.set('https://social.example/statuses/r2', {
+      id: 'https://social.example/statuses/r2',
+      attributedTo: 'https://social.example/users/gun',
+      inReplyTo: 'https://other.example/statuses/s2',
+      content: '<p>Second</p>',
+    })
+    fedi.origin.set('https://social.example/users/gun', {
+      id: 'https://social.example/users/gun',
+      preferredUsername: 'gun',
+      name: 'Gun',
+      url: 'https://social.example/@gun',
+    })
+    fedi.replies.set('s2', [
+      {
+        ...fedi.reply('r2', 'gun', '<p>Second</p>'),
+        uri: 'https://social.example/statuses/r2',
+        url: 'https://social.example/@gun/r2',
+        account: {
+          id: 'r-gun',
+          username: 'gun',
+          acct: 'gun@example.social',
+          display_name: 'Gun',
+          url: 'https://social.example/@gun',
+        },
+      },
+    ])
+    later(6 * 60_000)
+    await read()
+
+    expect((await thread()).comments.filter((comment) => comment.author?.name === 'Gun')).toHaveLength(0)
+    expect((await queue('all')).filter((entry) => entry.author?.name === 'Gun')).toHaveLength(1)
+  })
+
+  test('are held again when changed on a site that holds everything, and not for an unchanged text', async () => {
+    const { app, fedi, admin, signIn, post, thread, later, read, queue, sent } = await setup({
+      moderation: 'all',
+    })
+    const approve = (id: string) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/comments/${id}/status`,
+        headers: admin.headers,
+        payload: { status: 'visible' },
+      })
+    const anna = await signIn('anna')
+    await approve((await post(anna, 'Top')).json<Comment>().id)
+    await sent(1)
+
+    fedi.replies.set('s1', [fedi.reply('r1', 'erik', '<p>Kind words</p>')])
+    later(3 * 60_000)
+    await read()
+    const held = (await queue('pending'))[0]
+    await approve(held?.id ?? '')
+    expect((await thread()).comments).toHaveLength(2)
+
+    fedi.replies.set('s1', [
+      fedi.reply('r1', 'erik', '<p>Kind words</p>', { edited_at: '2026-12-22T13:00:00.000Z' }),
+    ])
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(2)
+    expect((await thread()).comments[1]?.version_count).toBe(1)
+
+    fedi.replies.set('s1', [
+      fedi.reply('r1', 'erik', '<p>BUY PILLS</p>', { edited_at: '2026-12-22T14:00:00.000Z' }),
+    ])
+    later(6 * 60_000)
+    await read()
+    expect((await thread()).comments).toHaveLength(1)
+    expect(await queue('pending')).toHaveLength(1)
+  })
+
   test('are held like anyone’s first comment, and a blocked account brings nothing', async () => {
     const { app, fedi, admin, signIn, post, thread, later, read, queue, sent } = await setup({
       moderation: 'first',
@@ -495,6 +775,18 @@ describe('text for and from the fediverse', () => {
     })
     expect(long.length).toBeLessThanOrEqual(500)
     expect(long.endsWith('…\n\nhttps://blog.example.org/a-long-address')).toBe(true)
+  })
+
+  test('odd text is handled quickly, and no way of writing a bare name calls anyone', () => {
+    const started = performance.now()
+    for (const hard of ['[]('.repeat(1300), '!['.repeat(2000), '[x](a '.repeat(600), '@a'.repeat(2000)]) {
+      plainOf(hard)
+    }
+    expect(performance.now() - started).toBeLessThan(200)
+
+    expect(plainOf('.@anna @@bo (@cia) mail@dan.example @eva@example.social')).toBe(
+      '.@\u200banna @@\u200bbo (@\u200bcia) mail@\u200bdan.example @eva@example.social',
+    )
   })
 
   test('markdown becomes plain words, and a bare @name does not call anyone', () => {

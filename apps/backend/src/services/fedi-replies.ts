@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, lte, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, lte, or, sql } from 'drizzle-orm'
 
 import type { Deps } from '../deps.ts'
 import type { Account } from './accounts.ts'
@@ -16,6 +16,7 @@ import { storeAvatar } from './images.ts'
 import { plainHtml } from './markdown.ts'
 import { actorAt, originalOf, repliesTo, sameHost, statusGone } from './mastodon.ts'
 import { notifyOwners } from './notify.ts'
+import { createPace } from './pace.ts'
 
 const MINUTE = 60_000
 
@@ -31,11 +32,15 @@ const MOST_CHARS = 5000
 
 const GONE_CHECKS = 5
 
-const NEW_AT_A_TIME = 20
+const MOST_FETCHES = 30
 
-const MOST_DOUBTS = 3
+const MOST_UNDER_ONE = 200
 
-const KEPT_DOUBTS = 5000
+const FROM_ONE_SERVER_A_DAY = 500
+
+const KEPT = 5000
+
+const RETRY_AFTER = [10 * MINUTE, HOUR]
 
 const MOST_FAILURES = 10
 
@@ -107,17 +112,50 @@ const rootOf = ({ db }: Pick<Deps, 'db'>, status: StatusRow): Root | undefined =
 
 interface Sure {
   content: string
-  url: string
-  load: () => Promise<Actor | undefined>
+  actor: Actor
 }
 
-const doubted = new Map<string, number>()
+export interface Memory {
+  waits: Map<string, { tries: number; until: number }>
+  actors: Map<string, Actor>
+  may_bring: (host: string, at: number) => boolean
+}
 
-const doubt = (uri: string): undefined => {
-  if (doubted.size >= KEPT_DOUBTS) doubted.clear()
-  doubted.set(uri, (doubted.get(uri) ?? 0) + 1)
+export const createMemory = (): Memory => ({
+  waits: new Map(),
+  actors: new Map(),
+  may_bring: createPace(FROM_ONE_SERVER_A_DAY, DAY),
+})
+
+interface Pass {
+  fetches: number
+  now: number
+  memory: Memory
+}
+
+const putOff = ({ now, memory: { waits } }: Pass, uri: string, long = false): undefined => {
+  if (waits.size >= KEPT) waits.clear()
+
+  const tries = (waits.get(uri)?.tries ?? 0) + 1
+  waits.set(uri, { tries, until: now + (long ? DAY : (RETRY_AFTER[tries - 1] ?? DAY)) })
 
   return undefined
+}
+
+const ready = ({ now, memory }: Pass, uri: string): boolean => (memory.waits.get(uri)?.until ?? 0) <= now
+
+const actorOf = async (deps: Deps, id: string, pass: Pass): Promise<Actor | undefined> => {
+  const { actors } = pass.memory
+  const known = actors.get(id)
+  if (known !== undefined) return known
+
+  pass.fetches += 1
+  const found = await actorAt(deps, id)
+  if (found === undefined) return undefined
+  if (actors.size >= KEPT) actors.clear()
+  actors.set(id, found)
+
+  return found
 }
 
 const vouched = async (
@@ -125,35 +163,36 @@ const vouched = async (
   host: string,
   reply: Reply,
   thread: Set<string>,
+  pass: Pass,
 ): Promise<Sure | undefined> => {
-  if (sameHost(host, reply.uri, reply.actor.url)) {
-    return { content: reply.content, url: reply.actor.url, load: () => Promise.resolve(reply.actor) }
-  }
-  if ((doubted.get(reply.uri) ?? 0) >= MOST_DOUBTS) return undefined
+  if (sameHost(host, reply.uri, reply.actor.url)) return { content: reply.content, actor: reply.actor }
 
+  pass.fetches += 1
   const original = await originalOf(deps, reply.uri)
-  if (original?.in_reply_to == null || !thread.has(original.in_reply_to)) return doubt(reply.uri)
+  if (original === undefined) return putOff(pass, reply.uri)
+  if (original.in_reply_to === null || !thread.has(original.in_reply_to)) {
+    return putOff(pass, reply.uri, true)
+  }
 
-  return { content: original.content, url: original.actor, load: () => actorAt(deps, original.actor) }
+  const actor = await actorOf(deps, original.actor, pass)
+
+  return actor === undefined ? putOff(pass, reply.uri) : { content: original.content, actor }
 }
 
-const remoteAccount = async (deps: Deps, { url, load }: Sure): Promise<Account | undefined> => {
+const remoteAccount = (deps: Deps, actor: Actor): Account => {
   const { db } = deps
   const known = db
     .select()
     .from(account)
-    .where(and(eq(account.kind, 'remote'), eq(account.remote_url, url)))
+    .where(and(eq(account.kind, 'remote'), eq(account.remote_url, actor.url)))
     .get()
   if (known !== undefined) return known
-
-  const actor = await load()
-  if (actor === undefined) return undefined
 
   const at = deps.now().toISOString()
   const made: Account = {
     id: newId(),
     kind: 'remote',
-    remote_url: url,
+    remote_url: actor.url,
     display_name: nameOf(actor.name ?? actor.username),
     email: null,
     avatar_at: null,
@@ -179,18 +218,19 @@ const firstStatus = (deps: Deps, row: SiteRow, author: Account): 'visible' | 'pe
   return row.moderation === 'first' && trusted(deps.db, row.id, author.id) ? 'visible' : 'pending'
 }
 
-const bring = async (deps: Deps, root: Root, reply: Reply, sure: Sure, allowed: Allowed): Promise<void> => {
+const bring = async (
+  deps: Deps,
+  root: Root,
+  reply: Reply,
+  sure: Sure,
+  allowed: Allowed,
+): Promise<boolean> => {
   const { db } = deps
   const markdown = textOfHtml(sure.content)
-  if (markdown === '') return
+  if (markdown === '') return false
 
-  const author = await remoteAccount(deps, sure)
-  if (author === undefined) {
-    doubt(reply.uri)
-
-    return
-  }
-  if (author.blocked_at !== null) return
+  const author = remoteAccount(deps, sure.actor)
+  if (author.blocked_at !== null) return false
 
   const html = await htmlFor(deps, author.id, markdown)
   const id = newId()
@@ -238,7 +278,7 @@ const bring = async (deps: Deps, root: Root, reply: Reply, sure: Sure, allowed: 
         .run()
     })
   } catch (failure) {
-    if (isUniqueViolation(failure)) return
+    if (isUniqueViolation(failure)) return true
     throw failure
   }
 
@@ -249,21 +289,40 @@ const bring = async (deps: Deps, root: Root, reply: Reply, sure: Sure, allowed: 
     { id, status, markdown, rating: null, author: { id: author.id, name: author.display_name } },
     () => allowed(root.site.id),
   )
+
+  return true
 }
 
-const revise = async (deps: Deps, root: Root, known: StatusRow, reply: Reply, sure: Sure): Promise<void> => {
+const siteOfComment = ({ db }: Pick<Deps, 'db'>, commentId: string) =>
+  db
+    .select({ comment, site })
+    .from(comment)
+    .innerJoin(page, eq(page.id, comment.page_id))
+    .innerJoin(site, eq(site.id, page.site_id))
+    .where(eq(comment.id, commentId))
+    .get()
+
+const revise = async (deps: Deps, known: StatusRow, reply: Reply, sure: Sure): Promise<void> => {
   const { db } = deps
-  const row = db.select().from(comment).where(eq(comment.id, known.comment_id)).get()
+  const found = siteOfComment(deps, known.comment_id)
   const markdown = textOfHtml(sure.content)
   db.update(fediStatus)
     .set({ edited_at: reply.edited_at })
     .where(eq(fediStatus.comment_id, known.comment_id))
     .run()
-  if (row === undefined || markdown === '') return
-  if (countOf(db, commentVersion, eq(commentVersion.comment_id, row.id)) >= MAX_VERSIONS) return
+  if (found === undefined || markdown === '') return
+
+  const row = found.comment
+  const versions = db
+    .select({ markdown: commentVersion.markdown })
+    .from(commentVersion)
+    .where(eq(commentVersion.comment_id, row.id))
+    .orderBy(sql`rowid desc`)
+    .all()
+  if (versions[0]?.markdown === markdown || versions.length >= MAX_VERSIONS) return
 
   const html = await htmlFor(deps, row.account_id, markdown)
-  const again = row.status === 'visible' && root.site.moderation === 'all'
+  const again = row.status === 'visible' && found.site.moderation === 'all'
 
   db.transaction((tx) => {
     tx.insert(commentVersion)
@@ -342,29 +401,48 @@ const knownAmong = ({ db }: Pick<Deps, 'db'>, replies: Reply[]): Map<string, Sta
     ).map((row) => [row.uri, row]),
   )
 
-const take = async (deps: Deps, root: Root, replies: Reply[], allowed: Allowed): Promise<void> => {
+const countUnder = ({ db }: Pick<Deps, 'db'>, root: Root): number =>
+  countOf(
+    db,
+    fediStatus,
+    and(eq(fediStatus.kind, 'imported'), eq(fediStatus.root_comment_id, root.comment.id)),
+  )
+
+const take = async (
+  deps: Deps,
+  root: Root,
+  replies: Reply[],
+  allowed: Allowed,
+  pass: Pass,
+): Promise<void> => {
   const known = knownAmong(deps, replies)
   const thread = threadOf(deps, root)
-  const fresh = replies
-    .filter((reply) => {
-      const row = known.get(reply.uri)
+  const room = { left: MOST_UNDER_ONE - countUnder(deps, root) }
+  const fresh = replies.filter((reply) => {
+    const row = known.get(reply.uri)
+    const news = row === undefined || (row.kind === 'imported' && row.edited_at !== reply.edited_at)
 
-      return row === undefined || (row.kind === 'imported' && row.edited_at !== reply.edited_at)
-    })
-    .slice(0, NEW_AT_A_TIME)
+    return news && ready(pass, reply.uri)
+  })
 
   for (const reply of fresh) {
+    if (pass.fetches >= MOST_FETCHES) return
+
     const row = known.get(reply.uri)
-    const sure = await vouched(deps, root.status.host, reply, thread)
+    if (row === undefined && room.left <= 0) continue
+
+    const sure = await vouched(deps, root.status.host, reply, thread, pass)
     if (sure === undefined) continue
 
-    if (row === undefined) await bring(deps, root, reply, sure, allowed)
-    else await revise(deps, root, row, reply, sure)
+    if (row !== undefined) await revise(deps, row, reply, sure)
+    else if (!pass.memory.may_bring(root.status.host, pass.now)) return
+    else if (await bring(deps, root, reply, sure, allowed)) room.left -= 1
+    else putOff(pass, reply.uri, true)
     thread.add(reply.uri)
   }
 }
 
-const check = async (deps: Deps, root: Root, allowed: Allowed): Promise<void> => {
+const check = async (deps: Deps, root: Root, allowed: Allowed, pass: Pass): Promise<void> => {
   const { db } = deps
   if (root.comment.removed_at !== null) {
     db.delete(fediStatus).where(eq(fediStatus.comment_id, root.comment.id)).run()
@@ -383,37 +461,38 @@ const check = async (deps: Deps, root: Root, allowed: Allowed): Promise<void> =>
 
   const replies = found.slice(0, MOST_REPLIES)
 
-  await take(deps, root, replies, allowed)
+  await take(deps, root, replies, allowed, pass)
   await clearGone(deps, root, new Set(replies.map((reply) => reply.uri)))
   settle(deps, root, 0)
 }
 
-export const checkReplies = async (deps: Deps, allowed: Allowed): Promise<number> => {
-  const due = deps.db
+export const checkReplies = async (deps: Deps, allowed: Allowed, memory: Memory): Promise<number> => {
+  const pass: Pass = { fetches: 0, now: deps.now().getTime(), memory }
+  const waiting = deps.db
     .select()
     .from(fediStatus)
     .where(
       and(
         eq(fediStatus.kind, 'posted'),
         isNotNull(fediStatus.next_check_at),
-        lte(fediStatus.next_check_at, deps.now().toISOString()),
+        lte(fediStatus.next_check_at, new Date(pass.now).toISOString()),
       ),
     )
     .orderBy(asc(fediStatus.next_check_at))
     .limit(AT_A_TIME)
     .all()
 
-  for (const status of due) {
+  for (const status of waiting) {
     const root = rootOf(deps, status)
     if (root === undefined) continue
 
     try {
-      await check(deps, root, allowed)
+      await check(deps, root, allowed, pass)
     } catch (failure) {
       deps.warn(`Could not read replies to ${status.url}: ${String(failure)}`)
       settle(deps, root, status.failures + 1)
     }
   }
 
-  return due.length
+  return waiting.length
 }

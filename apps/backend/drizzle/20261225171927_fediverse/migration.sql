@@ -6,6 +6,7 @@ CREATE TABLE `fedi_app` (
 	`client_secret` text NOT NULL,
 	`scopes` text NOT NULL,
 	`max_characters` integer NOT NULL,
+	`checked_at` text NOT NULL,
 	`created_at` text NOT NULL,
 	CONSTRAINT `fedi_app_pk` PRIMARY KEY(`host`, `redirect_uri`)
 );

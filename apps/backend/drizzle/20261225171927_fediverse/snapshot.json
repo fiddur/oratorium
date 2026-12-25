@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "3029fd88-da4c-4349-968d-6aab215b9d7c",
+  "id": "3884e9f3-3313-4a17-9d66-3f0c1ec68861",
   "prevIds": ["6febfb2f-1cff-4263-b2db-87bf75d2dd7e"],
   "ddl": [
     {
@@ -397,6 +397,16 @@
       "default": null,
       "generated": null,
       "name": "max_characters",
+      "entityType": "columns",
+      "table": "fedi_app"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "checked_at",
       "entityType": "columns",
       "table": "fedi_app"
     },

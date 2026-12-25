@@ -19,6 +19,7 @@ import {
   attach,
   issueSession,
   makeAdmin,
+  ownerOf,
   signInWith,
   toMe,
 } from '../services/accounts.ts'
@@ -62,6 +63,8 @@ const DONE_SCRIPT = `(function () {
 
 type LoginRow = typeof login.$inferSelect
 
+type Linked = (accountId: string) => void
+
 const challengeOf = (verifier: string): string => createHash('sha256').update(verifier).digest('base64url')
 
 export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
@@ -70,6 +73,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
   const mayTry = createPace(TRIES_A_SIGN_IN, LIFETIME_MS)
   const mayAddServer = createPace(NEW_SERVERS_AN_HOUR, HOUR_MS)
   const mayAddAnyServer = createPace(ALL_NEW_SERVERS_AN_HOUR, HOUR_MS)
+  const connecting = new Map<string, { subject: string; linked: Linked }>()
 
   const show = (reply: FastifyReply, status: number, body: string): FastifyReply =>
     reply
@@ -116,17 +120,44 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     return fresh && row.account_id === null ? row : undefined
   }
 
+  const handOver = (reply: FastifyReply, row: LoginRow, accountId: string): FastifyReply => {
+    const { token: code, token_hash: code_hash } = mintToken()
+    db.update(login).set({ account_id: accountId, code_hash }).where(eq(login.state, row.state)).run()
+
+    return show(
+      reply,
+      200,
+      donePage({ state: row.state, code, origin: row.origin, return_url: row.return_url }),
+    )
+  }
+
+  const hold = (
+    reply: FastifyReply,
+    row: LoginRow,
+    accountId: string,
+    subject: string,
+    linked: Linked,
+  ): FastifyReply => {
+    const owner = ownerOf(db, row.provider_id, subject)
+    if (owner !== undefined && owner !== accountId) return show(reply, 409, failedPage(TAKEN))
+
+    if (connecting.size >= MAX_OPEN) connecting.clear()
+    connecting.set(row.state, { subject, linked })
+
+    return handOver(reply, row, accountId)
+  }
+
   const finish = (
     reply: FastifyReply,
     row: LoginRow,
     profile: Profile,
-    linked: (accountId: string) => void = () => undefined,
+    linked: Linked = () => undefined,
   ): FastifyReply => {
-    const account =
-      row.connect_account_id === null
-        ? signInWith(deps, row.provider_id, profile)
-        : attach(deps, row.connect_account_id, row.provider_id, profile.subject)
-    if (account === undefined) return show(reply, 409, failedPage(TAKEN))
+    if (row.connect_account_id !== null) {
+      return hold(reply, row, row.connect_account_id, profile.subject, linked)
+    }
+
+    const account = signInWith(deps, row.provider_id, profile)
 
     linked(account.id)
     if (row.setup && !adminExists(db)) makeAdmin(deps, account.id)
@@ -134,14 +165,21 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       void storeAvatar(deps, account.id, profile.avatar_url)
     }
 
-    const { token: code, token_hash: code_hash } = mintToken()
-    db.update(login).set({ account_id: account.id, code_hash }).where(eq(login.state, row.state)).run()
+    return handOver(reply, row, account.id)
+  }
 
-    return show(
-      reply,
-      200,
-      donePage({ state: row.state, code, origin: row.origin, return_url: row.return_url }),
-    )
+  const connected = (request: FastifyRequest, row: LoginRow): 'sign_in' | 'taken' | undefined => {
+    if (row.connect_account_id === null) return undefined
+
+    const held = connecting.get(row.state)
+    connecting.delete(row.state)
+    if (viewerOf(request, deps)?.id !== row.connect_account_id) return 'sign_in'
+    if (held === undefined) return 'taken'
+    if (attach(deps, row.connect_account_id, row.provider_id, held.subject) === undefined) return 'taken'
+
+    held.linked(row.connect_account_id)
+
+    return undefined
   }
 
   const connectorOf = (request: FastifyRequest, connect: boolean): Account | 'refused' | undefined => {
@@ -299,7 +337,21 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     )
   }
 
-  app.get<{ Params: { provider: string }; Querystring: { state?: string; server?: string } }>(
+  app.post<{ Params: { provider: string }; Body: { state?: string; server?: string } | undefined }>(
+    '/auth/start/:provider',
+    async (request, reply) => {
+      const row = pending(textOf(request.body?.state))
+      const chosen = usableProvider(deps, request.params.provider)
+      if (row === undefined || chosen?.kind !== 'mastodon') {
+        return show(reply, 400, failedPage('This sign-in link has run out.'))
+      }
+      if (!mayTry(row.state, now().getTime())) return show(reply, 429, failedPage(TOO_MANY))
+
+      return startMastodon(request, reply, row, chosen, textOf(request.body?.server) ?? '')
+    },
+  )
+
+  app.get<{ Params: { provider: string }; Querystring: { state?: string } }>(
     '/auth/start/:provider',
     async (request, reply) => {
       const row = pending(textOf(request.query.state))
@@ -312,7 +364,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       }
 
       if (chosen.kind === 'mastodon') {
-        return startMastodon(request, reply, row, chosen, textOf(request.query.server))
+        return startMastodon(request, reply, row, chosen, undefined)
       }
 
       db.update(login).set({ provider_id: chosen.id }).where(eq(login.state, row.state)).run()
@@ -403,6 +455,9 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (!sameText(digestOf(input.code), row.code_hash)) return fail(reply, 403, 'invalid')
 
     db.delete(login).where(eq(login.state, row.state)).run()
+    const refused = connected(request, row)
+    if (refused !== undefined) return fail(reply, refused === 'taken' ? 409 : 401, refused)
+
     const signed = accountOf(db, row.account_id)
     if (signed === undefined) return fail(reply, 404, 'not_found')
 

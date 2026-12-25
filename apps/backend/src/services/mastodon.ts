@@ -8,11 +8,17 @@ const MAX_BYTES = 1_000_000
 
 const WAIT_MS = 8000
 
+const DOCUMENT_WAIT_MS = 4000
+
 const HOST = /^(?=.{4,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/
 
-const LINK = /^https?:\/\/[^\s"'<>\\]{1,490}$/
+const LINK = /^https?:\/\/[a-z0-9.-]{1,253}(:\d{1,5})?([/?#][^\s"'<>\\]{0,400})?$/i
 
-const USER = /^[a-z0-9_.-]{1,64}$/i
+const USER = /^[a-z0-9_]([a-z0-9_.-]{0,62}[a-z0-9_])?$/i
+
+const ACTIVITY_TYPE = /^application\/(activity\+json|ld\+json)\b/i
+
+const MOVED = new Set([301, 302, 307, 308])
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 
@@ -51,6 +57,7 @@ export const placeOf = (deps: Pick<Deps, 'config'>, typed: string): Place | unde
 }
 
 interface Asked {
+  wait_ms?: number
   accept?: string
   method?: string
   token?: string
@@ -62,6 +69,8 @@ interface Asked {
 interface Answer {
   status: number
   ok: boolean
+  type: string
+  location: string | null
   body: Record<string, unknown>
 }
 
@@ -102,23 +111,35 @@ const call = async (
         ...(asked.key === undefined ? {} : { 'idempotency-key': asked.key }),
       },
       ...(sent === undefined ? {} : { body: sent.body }),
-      signal: AbortSignal.timeout(WAIT_MS),
+      signal: AbortSignal.timeout(asked.wait_ms ?? WAIT_MS),
     })
 
-    return { status: answered.status, ok: answered.ok, body: parsed(await limited(answered.body, MAX_BYTES)) }
+    return {
+      status: answered.status,
+      ok: answered.ok,
+      type: answered.headers.get('content-type') ?? '',
+      location: answered.headers.get('location'),
+      body: parsed(await limited(answered.body, MAX_BYTES)),
+    }
   } catch {
     return undefined
   }
 }
 
+const fingerOf = async (deps: Needs, host: string, account: string): Promise<Answer | undefined> => {
+  const path = `/.well-known/webfinger?resource=${encodeURIComponent(`acct:${account}`)}`
+  const found = await call(deps, host, path)
+  const moved = found !== undefined && MOVED.has(found.status) ? URL.parse(found.location ?? '') : null
+
+  return moved === null || moved.protocol !== 'https:' || !HOST.test(moved.host)
+    ? found
+    : call(deps, moved.host, `${moved.pathname}${moved.search}`)
+}
+
 export const serverOf = async (deps: Needs, place: Place): Promise<string> => {
   if (place.user === undefined) return place.host
 
-  const found = await call(
-    deps,
-    place.host,
-    `/.well-known/webfinger?resource=${encodeURIComponent(`acct:${place.user}@${place.host}`)}`,
-  )
+  const found = await fingerOf(deps, place.host, `${place.user}@${place.host}`)
   const self = list(found?.body.links)
     .map(record)
     .find((link) => link.rel === 'self')
@@ -177,6 +198,21 @@ export const registerApp = async (
     domain: HOST.test(domain) ? domain : host,
     max_characters: limitOf(instance),
   }
+}
+
+export const appAlive = async (deps: Needs, host: string, app: App): Promise<boolean | undefined> => {
+  const granted = await call(deps, host, '/oauth/token', {
+    method: 'POST',
+    form: {
+      grant_type: 'client_credentials',
+      client_id: app.client_id,
+      client_secret: app.client_secret,
+      scope: app.scopes.split(' ')[0] ?? 'profile',
+    },
+  })
+  if (granted === undefined || granted.status >= 500) return undefined
+
+  return granted.status !== 401 && granted.body.error !== 'invalid_client'
 }
 
 export interface Attempt {
@@ -239,13 +275,18 @@ const actorOf = (found: Record<string, unknown>): Actor | undefined => {
   const username = text(found.username)
   const url = text(found.url)
 
-  return id === null || username === null || url === null || !LINK.test(url)
+  return id === null ||
+    id.length > 200 ||
+    username === null ||
+    !USER.test(username) ||
+    url === null ||
+    !LINK.test(url)
     ? undefined
     : {
         id,
         username,
         name: text(found.display_name),
-        url: url.slice(0, 500),
+        url,
         avatar_url: text(found.avatar_static) ?? text(found.avatar),
       }
 }
@@ -274,7 +315,12 @@ const postedOf = (found: Record<string, unknown>): Posted | undefined => {
   const uri = text(found.uri)
   const url = [text(found.url), uri].find((value) => value !== null && LINK.test(value))
 
-  return id === null || uri === null || uri.length > 500 || url === undefined || url === null
+  return id === null ||
+    id.length > 200 ||
+    uri === null ||
+    !LINK.test(uri) ||
+    url === undefined ||
+    url === null
     ? undefined
     : { id, uri, url }
 }
@@ -343,6 +389,12 @@ export interface Reply {
   handle: string
 }
 
+const stampOf = (value: unknown): string | null => {
+  const at = Date.parse(text(value)?.slice(0, 40) ?? '')
+
+  return Number.isNaN(at) ? null : new Date(at).toISOString()
+}
+
 const handleOf = (acct: string, home: string): string => (acct.includes('@') ? acct : `${acct}@${home}`)
 
 const replyOf = (found: Record<string, unknown>, home: string): Reply[] => {
@@ -363,7 +415,7 @@ const replyOf = (found: Record<string, unknown>, home: string): Reply[] => {
       ...posted,
       content: warning === null ? content : `<p>${warning.replaceAll('<', '&lt;')}</p>${content}`,
       created_at: new Date(created).toISOString(),
-      edited_at: text(found.edited_at),
+      edited_at: stampOf(found.edited_at),
       actor,
       handle: handleOf(acct, home).slice(0, 320),
     },
@@ -404,9 +456,14 @@ const documentAt = async (deps: Needs, address: string): Promise<Record<string, 
   const url = LINK.test(address) ? URL.parse(address) : null
   if (url === null) return undefined
 
-  const found = await call(deps, url.host, `${url.pathname}${url.search}`, { accept: ACTIVITY })
+  const found = await call(deps, url.host, `${url.pathname}${url.search}`, {
+    accept: ACTIVITY,
+    wait_ms: DOCUMENT_WAIT_MS,
+  })
 
-  return found?.ok === true && found.body.id === address ? found.body : undefined
+  return found?.ok === true && ACTIVITY_TYPE.test(found.type) && found.body.id === address
+    ? found.body
+    : undefined
 }
 
 export interface Original {
@@ -431,14 +488,15 @@ export const originalOf = async (deps: Needs, uri: string): Promise<Original | u
 export const actorAt = async (deps: Needs, id: string): Promise<Actor | undefined> => {
   const found = await documentAt(deps, id)
   const username = text(found?.preferredUsername)
+  const page = idOf(found?.url)
 
-  return found === undefined || username === null
+  return found === undefined || username === null || !USER.test(username)
     ? undefined
     : {
         id,
         username,
         name: text(found.name),
-        url: id,
+        url: page !== null && LINK.test(page) && hostOf(page) === hostOf(id) ? page : id,
         avatar_url: text(record(found.icon).url),
       }
 }

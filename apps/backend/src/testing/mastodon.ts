@@ -9,8 +9,10 @@ interface Status {
 
 type Json = Record<string, unknown>
 
-const answer = (status: number, body: Json): Response =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const answer = (status: number, body: Json, type = 'application/json'): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': type } })
+
+const ACTIVITY = 'application/activity+json; charset=utf-8'
 
 const readJson = (init: RequestInit | undefined): Json =>
   typeof init?.body === 'string' && init.body.startsWith('{')
@@ -33,7 +35,17 @@ export const fakeMastodon = () => {
   const gone = new Set<string>()
   const asked: string[] = []
   const origin = new Map<string, Json>()
-  const state = { down: false, apps: 0 }
+  const held: (() => void)[] = []
+  const state = {
+    down: false,
+    apps: 0,
+    forgotten: false,
+    refuse: false,
+    hold_posts: false,
+    username: '',
+    origin_type: ACTIVITY,
+    origin_down: false,
+  }
 
   const reply = (id: string, who: string, content: string, extra: Json = {}): Json => {
     const uri = `${ELSEWHERE}/statuses/${id}`
@@ -77,9 +89,30 @@ export const fakeMastodon = () => {
     url: `https://${found.host}/@${found.token}/${found.id}`,
   })
 
+  const own = (id: string): Json[] =>
+    statuses
+      .filter((found) => found.in_reply_to_id === id)
+      .map((found) => ({
+        ...posted(found),
+        content: `<p>${found.status}</p>`,
+        created_at: '2026-12-22T12:10:00.000Z',
+        edited_at: null,
+        visibility: 'public',
+        spoiler_text: '',
+        account: {
+          id: `u-${found.token}`,
+          username: found.token,
+          acct: found.token,
+          display_name: titled(found.token),
+          url: `https://${found.host}/@${found.token}`,
+          avatar_static: null,
+        },
+      }))
+
   const post = (host: string, init: RequestInit | undefined): Response => {
     const who = signedIn(init)
     if (who === undefined) return answer(401, { error: 'unauthorized' })
+    if (state.refuse) return answer(422, { error: 'Validation failed' })
 
     const key = headerOf(init, 'idempotency-key')
     const again = statuses.find((found) => key !== null && found.key === key)
@@ -116,7 +149,7 @@ export const fakeMastodon = () => {
       ? answer(401, { error: 'unauthorized' })
       : answer(200, {
           id: `u-${who}`,
-          username: who,
+          username: state.username || who,
           acct: who,
           display_name: titled(who),
           url: `https://${host}/@${who}`,
@@ -125,18 +158,41 @@ export const fakeMastodon = () => {
   }
 
   const fixed: Record<string, (url: URL, init: RequestInit | undefined) => Response> = {
-    '/.well-known/webfinger': () =>
-      answer(200, { links: [{ rel: 'self', href: 'https://social.example/users/x' }] }),
+    '/.well-known/webfinger': (url) =>
+      url.host === 'handles.example'
+        ? new Response(null, {
+            status: 301,
+            headers: { location: `https://social.example${url.pathname}${url.search}` },
+          })
+        : answer(200, {
+            links: [
+              {
+                rel: 'self',
+                href: `https://${url.host === 'example.social' ? 'social.example' : url.host}/users/x`,
+              },
+            ],
+          }),
     '/.well-known/oauth-authorization-server': () =>
       answer(200, { scopes_supported: ['read', 'write', 'profile'] }),
     '/api/v1/apps': () => {
       state.apps += 1
+      state.forgotten = false
 
-      return answer(200, { client_id: 'client-1', client_secret: 'secret-1' })
+      return answer(200, { client_id: `client-${state.apps}`, client_secret: 'secret-1' })
     },
     '/api/v2/instance': () =>
       answer(200, { domain: 'example.social', configuration: { statuses: { max_characters: 500 } } }),
-    '/oauth/token': (_url, init) => answer(200, { access_token: `tok-${readForm(init).get('code')}` }),
+    '/oauth/token': (_url, init) => {
+      const form = readForm(init)
+      if (state.forgotten || form.get('client_id') !== `client-${state.apps}`) {
+        return answer(401, { error: 'invalid_client' })
+      }
+      if (form.get('grant_type') === 'client_credentials') return answer(200, { access_token: 'tok-app' })
+
+      return (form.get('code_verifier') ?? '') === '' || (form.get('redirect_uri') ?? '') === ''
+        ? answer(400, { error: 'invalid_grant' })
+        : answer(200, { access_token: `tok-${form.get('code')}` })
+    },
     '/oauth/revoke': () => answer(200, {}),
     '/api/v1/accounts/verify_credentials': (url, init) => profile(url.host, init),
     '/api/v1/statuses': (url, init) => post(url.host, init),
@@ -151,8 +207,9 @@ export const fakeMastodon = () => {
   const route = (url: URL, init: RequestInit | undefined): Response => {
     if (url.origin === ELSEWHERE) {
       const found = origin.get(url.href)
+      if (state.origin_down) return answer(503, { error: 'down' })
 
-      return found === undefined ? answer(404, { error: 'unknown' }) : answer(200, found)
+      return found === undefined ? answer(404, { error: 'unknown' }) : answer(200, found, state.origin_type)
     }
 
     const known = fixed[url.pathname]
@@ -165,15 +222,29 @@ export const fakeMastodon = () => {
 
     return gone.has(thread)
       ? answer(404, { error: 'gone' })
-      : answer(200, { ancestors: [], descendants: replies.get(thread) ?? [] })
+      : answer(200, { ancestors: [], descendants: [...own(thread), ...(replies.get(thread) ?? [])] })
   }
 
   const fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input)
     asked.push(`${init?.method ?? 'GET'} ${url.host}${url.pathname}`)
 
-    return state.down ? Promise.reject(new Error('down')) : Promise.resolve(route(url, init))
+    if (state.down) return Promise.reject(new Error('down'))
+
+    const answered = route(url, init)
+    const waits = state.hold_posts && init?.method === 'POST' && url.pathname === '/api/v1/statuses'
+
+    return waits
+      ? new Promise((resolve) => {
+          held.push(() => resolve(answered))
+        })
+      : Promise.resolve(answered)
   }
 
-  return { fetch, statuses, replies, gone, asked, state, origin, reply }
+  const release = (): void => {
+    state.hold_posts = false
+    for (const go of held.splice(0)) go()
+  }
+
+  return { fetch, statuses, replies, gone, asked, state, origin, reply, release }
 }

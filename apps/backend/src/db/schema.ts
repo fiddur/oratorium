@@ -187,6 +187,7 @@ export const fediApp = sqliteTable(
     client_secret: text('client_secret').notNull(),
     scopes: text('scopes').notNull(),
     max_characters: integer('max_characters').notNull(),
+    checked_at: text('checked_at').notNull(),
     created_at: text('created_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.host, table.redirect_uri] })],

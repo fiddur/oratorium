@@ -145,7 +145,9 @@ Add a provider of the kind **Mastodon** and people can sign in with an account o
 speaks the Mastodon API. It needs no client id:
 the person types their server or their handle, and Oratorium introduces itself to that server the
 first time someone from there signs in. Someone who signed in another way can connect such an account
-from the widget, and disconnect it again; disconnecting hands the access back to their server.
+from the widget, and disconnect it again; disconnecting hands the access back to their server. The
+account is connected only when the person who asked for it finishes the sign-in in the same browser, so
+a sign-in link passed to someone else connects nothing.
 
 A person with a connected account gets a box under the comment field, ticked from the start: **Also
 post from @them@their.server**. With it ticked, the comment goes out as a post from their own account:
@@ -154,16 +156,23 @@ on a page is also a way to tell one's followers about that page.
 
 - A comment that is held goes out when it is approved. An edit changes the post, and deleting the
   comment deletes the post.
-- A reply on the page is posted as a reply to the post it answers when both are on the same server,
-  and otherwise as a post that mentions its author. Replies to a comment that was never posted stay on
+- A reply on the page mentions the author of the comment it is under, and is threaded under that
+  comment's post when both are on the same server. Replies to a comment that was never posted stay on
   the page.
+- Posting is tried three times within twenty seconds and then given up; the comment stays on the page
+  and the person is not told. A post cut short by a restart is sent within the hour after.
+- After disconnecting, posts already made stay where they are: a later edit or deletion of the comment
+  no longer reaches them. Signing in with the same fediverse account connects it again.
 - Replies made on the fediverse to such a post show under the comment, with the author's name linking
   to their profile. They follow the site's rule for holding comments, their edits become versions, and
   they disappear when deleted there. Only public and unlisted replies are read; pictures are not
   copied.
 - A reply written on another server than the one the post is on is fetched from that other server
   before it is shown, so a server cannot put words in the mouth of someone elsewhere. Replies from
-  servers that refuse such requests ("authorized fetch") are left out.
+  servers that refuse such requests ("authorized fetch") are left out; one whose server is away is
+  tried again after ten minutes, an hour and then daily.
+- At most 200 replies are kept under one post and 500 a day are taken from one server. When a post is
+  deleted on the fediverse the comment stays, but its replies there are no longer followed.
 
 Oratorium asks for two permissions: to see the profile, and to post (`profile` or `read:accounts`, and
 `write:statuses`). It never reads timelines, follows or messages. The access token stays on the server
@@ -173,7 +182,9 @@ A server of another make works if it answers these the way Mastodon does: `POST 
 `/oauth/authorize` and `/oauth/token` with PKCE, `GET /api/v1/accounts/verify_credentials`, `POST`,
 `PUT` and `DELETE` on `/api/v1/statuses`, and, without signing in, `GET /api/v1/statuses/:id` and
 `GET /api/v1/statuses/:id/context`. `/api/v2/instance` and `/oauth/revoke` are used when they are
-there.
+there. Mastodon forgets an app nobody has used for a day, so every six hours Oratorium asks
+`/oauth/token` for a `client_credentials` token before using what it remembers, and introduces itself
+again when the answer is `invalid_client`; any other answer counts as still known.
 
 Oratorium is not a fediverse server itself. It reads replies by asking the server the post is on:
 every five minutes during the first day, every half hour during the first week, four times a day
@@ -250,6 +261,7 @@ Mastodon server on port 3999. Start the backend with `DEV_FEDIVERSE=http://local
 add a provider of the kind Mastodon, and type `localhost:3999` as the server when signing in.
 `http://localhost:3999/` lists what was posted and lets you answer it.
 `node tryouts/fediverse.cjs http://localhost:3000 http://localhost:3999` walks through it in a browser.
+Both walk-throughs expect a freshly seeded data folder of their own.
 
 `pnpm check` and `pnpm test` run the type checks, the linter and the tests. Changes go to the `develop`
 branch as pull requests; `main` is what the published image is built from.

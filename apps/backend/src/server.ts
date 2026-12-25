@@ -8,7 +8,8 @@ import { createDb } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { createMailer } from './mail.ts'
 import { adminExists } from './services/accounts.ts'
-import { checkReplies } from './services/fedi-replies.ts'
+import { checkReplies, createMemory } from './services/fedi-replies.ts'
+import { resumeShares } from './services/fediverse.ts'
 import { isPublicHost } from './services/net.ts'
 import { createPace } from './services/pace.ts'
 import { createSandbox } from './services/sandbox.ts'
@@ -38,12 +39,14 @@ const deps: Deps = {
 const app = buildApp(deps, { logger: true })
 
 const mayNotify = createPace(NOTICES_AN_HOUR, 3_600_000)
+const memory = createMemory()
 const reading = { busy: false }
 const reader = setInterval(() => {
   if (reading.busy) return
 
   reading.busy = true
-  void checkReplies(deps, (siteId) => mayNotify(siteId, Date.now()))
+  void resumeShares(deps)
+    .then(() => checkReplies(deps, (siteId) => mayNotify(siteId, Date.now()), memory))
     .catch((failure: unknown) => app.log.warn(`Could not read fediverse replies: ${String(failure)}`))
     .then(() => {
       reading.busy = false

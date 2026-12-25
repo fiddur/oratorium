@@ -10,15 +10,14 @@ to one specific social platform.
 
 Commenters must authenticate via the
 [OpenID Connect](https://openid.net/connect/) protocol (supported by
-e.g. Google).  (Anonymous commenting removed.)
+e.g. Google). (Anonymous commenting removed.)
 
-I'm using this repo to try out architectures and language solutions.  It will
-contain more than one implementation of the backend.  Currently, a monolithic
+I'm using this repo to try out architectures and language solutions. It will
+contain more than one implementation of the backend. Currently, a monolithic
 Node.js version is the only one.
 
 Backend uses event sourcing, jwt access tokens and openid connect
-authentication protocol.  See more in [HACKING.md](./HACKING.md).
-
+authentication protocol. See more in [HACKING.md](./HACKING.md).
 
 Frontend setup
 --------------
@@ -29,7 +28,7 @@ yarn install ; or npm install
 ```
 
 Link the client directory so it is reachable from your frontend (in https if
-that's what your frontend uses).  In Ghost (blog), I've added this for the post
+that's what your frontend uses). In Ghost (blog), I've added this for the post
 page (linking the clients directory into the theme's assets):
 
 ```html
@@ -51,14 +50,12 @@ page (linking the clients directory into the theme's assets):
 
 Naturally, you might want to use non-dev preact etc in a production environment.
 
-
 Server setup
 ------------
 
 1. Setup [EventStore](https://eventstore.org/).
 2. See respective server for setup instructions.
-   * [Node.js monolithic service](./backends/nodejs-monolith).
-
+   - [Node.js monolithic service](./backends/nodejs-monolith).
 
 Work in progress
 ----------------
@@ -68,32 +65,32 @@ It does work for my purposes, but there's much wanting.
 
 Todo:
 
-* Check identity async - get user identity from `/users/me` endpoint to
+- Check identity async - get user identity from `/users/me` endpoint to
   pre-show already logged in user picture.
-* Subscription - add anyone commenting as subscriber.  Make endpoint to
-  unsubscribe from page.  Need page url to ID relation.
-* Delete comment - authenticated user deleting her own comment, site admin
+- Subscription - add anyone commenting as subscriber. Make endpoint to
+  unsubscribe from page. Need page url to ID relation.
+- Delete comment - authenticated user deleting her own comment, site admin
   deleting any comment. (includes adding site admin)
-* User separation
-  * Keep users separate in client
-  * Return list of users in get comments `{ comments, users }`
-* User overview
-  * GDPR compliant
-  * Delete Me function
-* Backends in other languages/styles
-  * Python
-  * Golang
-  * Haskell
-  * Typescript
-  * Microservice node.js - one service per endpoint, fat read sides
-  * Serverless kubernetes/istio/...
-* Comment voting
-  * Default quality 1
-  * Vote up / down
-  * hide/show bad (quality < 0) comments
-* Reputation
-  * Gather votes on user's all comments
-  * Make reputation affect votes, or affect default comment quality?
+- User separation
+  - Keep users separate in client
+  - Return list of users in get comments `{ comments, users }`
+- User overview
+  - GDPR compliant
+  - Delete Me function
+- Backends in other languages/styles
+  - Python
+  - Golang
+  - Haskell
+  - Typescript
+  - Microservice node.js - one service per endpoint, fat read sides
+  - Serverless kubernetes/istio/...
+- Comment voting
+  - Default quality 1
+  - Vote up / down
+  - hide/show bad (quality < 0) comments
+- Reputation
+  - Gather votes on user's all comments
+  - Make reputation affect votes, or affect default comment quality?
 
 Architecture
 ------------
@@ -108,18 +105,13 @@ Architecture
 
 Using no internal ID, the user is identified by `sub` and `iss`, due to how OpenID Connect works.
 
-
 #### Comment
-
 
 ### Endpoints
 
-
 ### Events
 
-
 ### Data flow
-
 
 Changelog
 ---------
@@ -133,7 +125,6 @@ making some new proof-of-concept backends, using event sourcing with
 Yes, I know that this is more cumbersome to quickly setup than just using
 sqlite, but using event sourcing is a relevant part of the architectural PoCs
 I'm making.
-
 
 License ([GNU AGPLv3](http://www.gnu.org/licenses/agpl-3.0.html))
 -----------------------------------------------------------------

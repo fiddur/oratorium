@@ -1,0 +1,85 @@
+import { z } from 'zod'
+
+import {
+  commentStatuses,
+  MARKDOWN_MAX,
+  moderationModes,
+  notifyModes,
+  providerKinds,
+  roles,
+  SLUG_RE,
+} from './constants.ts'
+
+const slugSchema = z.string().regex(SLUG_RE)
+
+const markdownSchema = z.string().trim().min(1).max(MARKDOWN_MAX)
+
+const originSchema = z
+  .url({ protocol: /^https?$/ })
+  .max(300)
+  .transform((value) => new URL(value).origin)
+
+export const commentInputSchema = z.object({
+  page_key: z.string().trim().min(1).max(400),
+  page_url: z.url({ protocol: /^https?$/ }).max(2000),
+  page_title: z.string().trim().max(300).default(''),
+  parent_id: z.string().max(40).nullable().default(null),
+  markdown: markdownSchema,
+})
+
+export type CommentInput = z.infer<typeof commentInputSchema>
+
+export const commentEditSchema = z.object({ markdown: markdownSchema })
+
+export const renderInputSchema = z.object({ markdown: z.string().max(MARKDOWN_MAX) })
+
+export const profileInputSchema = z.object({ display_name: z.string().trim().min(1).max(60) })
+
+export const loginStartSchema = z.object({
+  site_id: slugSchema.nullable().default(null),
+  setup_token: z.string().max(200).optional(),
+})
+
+export const loginClaimSchema = z.object({ ticket: z.string().min(20).max(200) })
+
+export const siteInputSchema = z.object({
+  id: slugSchema,
+  name: z.string().trim().min(1).max(80),
+  origins: z.array(originSchema).min(1).max(20),
+  moderation: z.enum(moderationModes),
+  notify: z.enum(notifyModes),
+  owner_ids: z.array(z.string().max(40)).max(50).default([]),
+})
+
+export type SiteInput = z.infer<typeof siteInputSchema>
+
+export const providerInputSchema = z
+  .object({
+    id: slugSchema,
+    kind: z.enum(providerKinds),
+    label: z.string().trim().min(1).max(40),
+    issuer: z
+      .url({ protocol: /^https?$/ })
+      .max(300)
+      .nullable()
+      .default(null),
+    client_id: z.string().trim().max(300).default(''),
+    client_secret: z.string().max(500).optional(),
+    scopes: z.string().trim().max(200).default(''),
+    enabled: z.boolean().default(true),
+  })
+  .refine((value) => value.kind !== 'oidc' || value.issuer !== null, { path: ['issuer'] })
+  .refine((value) => value.kind === 'dev' || value.client_id !== '', { path: ['client_id'] })
+
+export type ProviderInput = z.infer<typeof providerInputSchema>
+
+export const providerOrderSchema = z.object({ ids: z.array(slugSchema).max(50) })
+
+export const blockInputSchema = z.object({
+  note: z.string().trim().max(500).default(''),
+  hide_comments: z.boolean().default(false),
+})
+
+export type BlockInput = z.infer<typeof blockInputSchema>
+
+export const roleInputSchema = z.object({ role: z.enum(roles) })

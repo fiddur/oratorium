@@ -1,0 +1,219 @@
+import type { Session } from '@oratorium/shared'
+import type { FastifyInstance, FastifyReply } from 'fastify'
+
+import { loginClaimSchema, loginStartSchema } from '@oratorium/shared/schemas'
+import { eq, lt } from 'drizzle-orm'
+import { createHash, randomBytes } from 'node:crypto'
+
+import type { Deps } from '../deps.ts'
+import type { Profile } from '../services/accounts.ts'
+
+import { login } from '../db/schema.ts'
+import { bodyOf, fail, setupTokenOk, textOf } from '../http.ts'
+import { devPage, donePage, failedPage, loginPage } from '../pages.ts'
+import { adminExists, issueSession, makeAdmin, signedFor, signInWith, toMe } from '../services/accounts.ts'
+import { authorizeUrl, fetchProfile } from '../services/idp.ts'
+import { storeAvatar } from '../services/images.ts'
+import { publicProviders, redirectUri, usableProvider } from '../services/providers.ts'
+import { siteOf } from '../services/sites.ts'
+import { digestOf, mintToken } from '../tokens.ts'
+
+const LIFETIME_MS = 15 * 60_000
+
+const CLOSE_SCRIPT = 'setTimeout(function () { window.close() }, 400)\n'
+
+type LoginRow = typeof login.$inferSelect
+
+const challengeOf = (verifier: string): string => createHash('sha256').update(verifier).digest('base64url')
+
+export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
+  const { db, config, now } = deps
+
+  const page = (reply: FastifyReply, status: number, body: string): FastifyReply =>
+    reply
+      .code(status)
+      .type('text/html; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .header(
+        'content-security-policy',
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'",
+      )
+      .send(body)
+
+  const pending = (state: string | undefined): LoginRow | undefined => {
+    if (state === undefined) return undefined
+
+    const row = db.select().from(login).where(eq(login.state, state)).get()
+    const fresh = row !== undefined && Date.parse(row.created_at) > now().getTime() - LIFETIME_MS
+
+    return fresh && row.session_token === null ? row : undefined
+  }
+
+  const finish = (reply: FastifyReply, row: LoginRow, profile: Profile): FastifyReply => {
+    const account = signInWith(deps, row.provider_id, profile)
+    if (row.setup && !adminExists(db)) makeAdmin(deps, account.id)
+    if (profile.avatar_url !== null) void storeAvatar(deps, account.id, profile.avatar_url)
+
+    db.update(login)
+      .set({ session_token: issueSession(deps, account.id, row.origin) })
+      .where(eq(login.state, row.state))
+      .run()
+
+    return page(reply, 200, donePage())
+  }
+
+  app.get('/auth/close.js', (_request, reply) =>
+    reply
+      .type('text/javascript; charset=utf-8')
+      .header('cache-control', 'public, max-age=3600')
+      .send(CLOSE_SCRIPT),
+  )
+
+  app.post('/api/auth/tickets', (request, reply) => {
+    const input = bodyOf(loginStartSchema, request)
+    if (input === undefined) return fail(reply, 400, 'invalid')
+
+    const origin = request.headers.origin ?? config.origin
+    const row = input.site_id === null ? undefined : siteOf(db, input.site_id)
+    if (origin !== config.origin && row?.origins.includes(origin) !== true) return fail(reply, 403, 'origin')
+
+    const at = now()
+    const { token: ticket, token_hash: ticket_hash } = mintToken()
+    const state = mintToken().token
+
+    db.delete(login)
+      .where(lt(login.created_at, new Date(at.getTime() - LIFETIME_MS).toISOString()))
+      .run()
+    db.insert(login)
+      .values({
+        state,
+        ticket_hash,
+        provider_id: '',
+        code_verifier: randomBytes(32).toString('base64url'),
+        origin,
+        site_id: row?.id ?? null,
+        setup: setupTokenOk(deps, input.setup_token),
+        created_at: at.toISOString(),
+      })
+      .run()
+
+    return reply.code(201).send({ ticket, state })
+  })
+
+  app.get<{ Querystring: { state?: string } }>('/auth/login', (request, reply) => {
+    const row = pending(textOf(request.query.state))
+    if (row === undefined) return page(reply, 400, failedPage('This sign-in link has run out.'))
+
+    return page(
+      reply,
+      200,
+      loginPage({
+        state: row.state,
+        site_name: row.site_id === null ? undefined : siteOf(db, row.site_id)?.name,
+        host: new URL(row.origin).host,
+        providers: publicProviders(deps),
+      }),
+    )
+  })
+
+  app.get<{ Params: { provider: string }; Querystring: { state?: string } }>(
+    '/auth/start/:provider',
+    async (request, reply) => {
+      const row = pending(textOf(request.query.state))
+      if (row === undefined) return page(reply, 400, failedPage('This sign-in link has run out.'))
+
+      const chosen = usableProvider(deps, request.params.provider)
+      if (chosen === undefined)
+        return page(reply, 404, failedPage('That sign-in provider is not offered here.'))
+
+      db.update(login).set({ provider_id: chosen.id }).where(eq(login.state, row.state)).run()
+
+      if (chosen.kind === 'dev') return reply.redirect(`/auth/dev?state=${encodeURIComponent(row.state)}`)
+
+      const target = await authorizeUrl(deps, chosen, {
+        state: row.state,
+        code_challenge: challengeOf(row.code_verifier),
+        redirect_uri: redirectUri(deps, chosen.id),
+      })
+
+      return target === undefined
+        ? page(reply, 502, failedPage(`${chosen.label} did not answer. Try again in a moment.`))
+        : reply.redirect(target)
+    },
+  )
+
+  app.get<{ Params: { provider: string }; Querystring: { state?: string; code?: string; error?: string } }>(
+    '/auth/:provider/callback',
+    async (request, reply) => {
+      const row = pending(textOf(request.query.state))
+      const chosen = usableProvider(deps, request.params.provider)
+      const code = textOf(request.query.code)
+
+      if (
+        row === undefined ||
+        chosen === undefined ||
+        row.provider_id !== chosen.id ||
+        chosen.kind === 'dev'
+      ) {
+        return page(reply, 400, failedPage('This sign-in link has run out.'))
+      }
+      if (code === undefined) return page(reply, 400, failedPage(`${chosen.label} did not sign you in.`))
+
+      const profile = await fetchProfile(deps, chosen, {
+        code,
+        code_verifier: row.code_verifier,
+        redirect_uri: redirectUri(deps, chosen.id),
+      })
+
+      return profile === undefined
+        ? page(reply, 502, failedPage(`${chosen.label} did not confirm who you are.`))
+        : finish(reply, row, profile)
+    },
+  )
+
+  app.get<{ Querystring: { state?: string } }>('/auth/dev', (request, reply) => {
+    const row = pending(textOf(request.query.state))
+
+    return row === undefined || !config.dev_login
+      ? page(reply, 400, failedPage('This sign-in link has run out.'))
+      : page(reply, 200, devPage(row.state))
+  })
+
+  app.post<{ Body: { state?: string; name?: string } }>('/auth/dev', (request, reply) => {
+    const row = pending(textOf(request.body.state))
+    const name = textOf(request.body.name)?.trim().slice(0, 60)
+    const chosen = row === undefined ? undefined : usableProvider(deps, row.provider_id)
+
+    if (row === undefined || name === undefined || name === '' || chosen?.kind !== 'dev') {
+      return page(reply, 400, failedPage('This sign-in link has run out.'))
+    }
+
+    const slug = name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')
+
+    return finish(reply, row, { subject: slug, name, email: `${slug}@example.test`, avatar_url: null })
+  })
+
+  app.post('/api/auth/claim', (request, reply) => {
+    const input = bodyOf(loginClaimSchema, request)
+    if (input === undefined) return fail(reply, 400, 'invalid')
+
+    const row = db
+      .select()
+      .from(login)
+      .where(eq(login.ticket_hash, digestOf(input.ticket)))
+      .get()
+    if (row === undefined || (request.headers.origin ?? row.origin) !== row.origin) {
+      return fail(reply, 404, 'not_found')
+    }
+    if (row.session_token === null) return reply.code(202).send({ pending: true })
+
+    const token = row.session_token
+    const signed = signedFor(deps, token, undefined)
+    db.delete(login).where(eq(login.state, row.state)).run()
+    if (signed === undefined) return fail(reply, 404, 'not_found')
+
+    const session: Session = { token, me: toMe(config, signed.account) }
+
+    return reply.header('cache-control', 'no-store').send(session)
+  })
+}

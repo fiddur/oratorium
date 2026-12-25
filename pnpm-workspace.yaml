@@ -1,0 +1,13 @@
+packages:
+  - apps/*
+  - packages/*
+
+minimumReleaseAge: 4320
+minimumReleaseAgeExclude:
+  - '@oratorium/*'
+
+blockExoticSubdeps: true
+
+onlyBuiltDependencies:
+  - esbuild
+  - sharp

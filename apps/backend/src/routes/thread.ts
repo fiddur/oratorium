@@ -1,0 +1,211 @@
+import type { Thread } from '@oratorium/shared'
+import type { FastifyInstance } from 'fastify'
+
+import { commentStatuses } from '@oratorium/shared'
+import {
+  commentEditSchema,
+  commentInputSchema,
+  profileInputSchema,
+  renderInputSchema,
+} from '@oratorium/shared/schemas'
+import { createReadStream, existsSync } from 'node:fs'
+import { z } from 'zod'
+
+import type { Deps } from '../deps.ts'
+import type { WriteError } from '../services/comments.ts'
+
+import { bearerOf, bodyOf, fail, originOk, textOf, viewerOf } from '../http.ts'
+import { accountOf, endSession, rename, toMe } from '../services/accounts.ts'
+import {
+  canModerate,
+  contextOf,
+  createComment,
+  editComment,
+  removeComment,
+  setStatus,
+  threadOf,
+  versionsOf,
+} from '../services/comments.ts'
+import { avatarFile, imageFile, MAX_UPLOAD_BYTES, storeImage } from '../services/images.ts'
+import { absoluteHtml, renderMarkdown } from '../services/markdown.ts'
+import { notifyOwners } from '../services/notify.ts'
+import { publicProviders } from '../services/providers.ts'
+import { siteOf } from '../services/sites.ts'
+
+const STATUS: Record<WriteError, number> = {
+  blocked: 403,
+  rate: 429,
+  parent: 400,
+  missing: 404,
+  forbidden: 403,
+}
+
+const statusSchema = z.object({ status: z.enum(commentStatuses).exclude(['pending']) })
+
+const IMMUTABLE = 'public, max-age=31536000, immutable'
+
+const SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => {
+  const { db, config } = deps
+
+  app.get<{ Params: { site: string }; Querystring: { page?: string } }>(
+    '/api/sites/:site/thread',
+    (request, reply) => {
+      const row = siteOf(db, request.params.site)
+      const key = textOf(request.query.page)
+      if (row === undefined || key === undefined) return fail(reply, 404, 'not_found')
+      if (!originOk(request, deps, row)) return fail(reply, 403, 'origin')
+
+      const viewer = viewerOf(request, deps)
+      const thread: Thread = {
+        site: { id: row.id, name: row.name },
+        me: viewer === undefined ? null : toMe(config, viewer),
+        can_moderate: canModerate(db, row.id, viewer),
+        providers: publicProviders(deps),
+        comments: threadOf(deps, row.id, key, viewer),
+      }
+
+      return reply.header('cache-control', 'no-store').send(thread)
+    },
+  )
+
+  app.post<{ Params: { site: string } }>('/api/sites/:site/comments', (request, reply) => {
+    const row = siteOf(db, request.params.site)
+    if (row === undefined) return fail(reply, 404, 'not_found')
+    if (!originOk(request, deps, row)) return fail(reply, 403, 'origin')
+
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+
+    const input = bodyOf(commentInputSchema, request)
+    if (input === undefined) return fail(reply, 400, 'invalid')
+
+    const made = createComment(deps, row, viewer, input)
+    if ('error' in made) return fail(reply, STATUS[made.error], made.error)
+
+    void notifyOwners(deps, row, made.page_id, made.comment)
+
+    return reply.code(201).send(made.comment)
+  })
+
+  app.put<{ Params: { id: string } }>('/api/comments/:id', (request, reply) => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+
+    const context = contextOf(db, request.params.id)
+    if (context === undefined) return fail(reply, 404, 'not_found')
+    if (!originOk(request, deps, context.site)) return fail(reply, 403, 'origin')
+
+    const input = bodyOf(commentEditSchema, request)
+    if (input === undefined) return fail(reply, 400, 'invalid')
+
+    const saved = editComment(deps, context, viewer, input.markdown)
+
+    return 'error' in saved ? fail(reply, STATUS[saved.error], saved.error) : reply.send(saved)
+  })
+
+  app.delete<{ Params: { id: string } }>('/api/comments/:id', (request, reply) => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+
+    const context = contextOf(db, request.params.id)
+    if (context === undefined) return fail(reply, 404, 'not_found')
+    if (!originOk(request, deps, context.site)) return fail(reply, 403, 'origin')
+
+    const failed = removeComment(deps, context, viewer)
+
+    return failed === undefined ? reply.code(204).send() : fail(reply, STATUS[failed.error], failed.error)
+  })
+
+  app.get<{ Params: { id: string } }>('/api/comments/:id/versions', (request, reply) => {
+    const context = contextOf(db, request.params.id)
+    const versions = context === undefined ? undefined : versionsOf(deps, context, viewerOf(request, deps))
+
+    return versions === undefined ? fail(reply, 404, 'not_found') : reply.send(versions)
+  })
+
+  app.post<{ Params: { id: string } }>('/api/comments/:id/status', (request, reply) => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+
+    const context = contextOf(db, request.params.id)
+    if (context === undefined) return fail(reply, 404, 'not_found')
+    if (!originOk(request, deps, context.site)) return fail(reply, 403, 'origin')
+    if (!canModerate(db, context.site.id, viewer)) return fail(reply, 403, 'forbidden')
+
+    const input = bodyOf(statusSchema, request)
+    if (input === undefined) return fail(reply, 400, 'invalid')
+
+    setStatus(deps, context.comment.id, input.status)
+
+    return reply.send({ id: context.comment.id, status: input.status })
+  })
+
+  app.post('/api/render', (request, reply) => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+    if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
+
+    const input = bodyOf(renderInputSchema, request)
+    if (input === undefined) return fail(reply, 400, 'invalid')
+
+    return reply.send({ html: absoluteHtml(renderMarkdown(input.markdown), config.public_url) })
+  })
+
+  app.post('/api/images', { bodyLimit: MAX_UPLOAD_BYTES }, async (request, reply) => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+    if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
+    if (!Buffer.isBuffer(request.body) || request.body.length === 0) return fail(reply, 400, 'invalid')
+
+    const stored = await storeImage(deps, viewer.id, request.body, request.headers['content-type'] ?? '')
+    if ('error' in stored) return fail(reply, stored.error === 'quota' ? 413 : 415, stored.error)
+
+    return reply.code(201).send({ id: stored.id, path: `/api/images/${stored.id}` })
+  })
+
+  app.get<{ Params: { id: string } }>('/api/images/:id', (request, reply) => {
+    const found = imageFile(deps, request.params.id)
+    if (found === undefined) return fail(reply, 404, 'not_found')
+
+    return reply
+      .type(found.content_type)
+      .header('cache-control', IMMUTABLE)
+      .header('cross-origin-resource-policy', 'cross-origin')
+      .header('content-security-policy', SVG_POLICY)
+      .send(createReadStream(found.file))
+  })
+
+  app.get<{ Params: { id: string } }>('/api/avatars/:id', (request, reply) => {
+    const file = /^[a-z0-9]+$/.test(request.params.id) ? avatarFile(config, request.params.id) : undefined
+    if (file === undefined || !existsSync(file)) return fail(reply, 404, 'not_found')
+
+    return reply
+      .type('image/webp')
+      .header('cache-control', IMMUTABLE)
+      .header('cross-origin-resource-policy', 'cross-origin')
+      .send(createReadStream(file))
+  })
+
+  app.put('/api/me', (request, reply) => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+    if (viewer.blocked_at !== null) return fail(reply, 403, 'blocked')
+
+    const input = bodyOf(profileInputSchema, request)
+    if (input === undefined) return fail(reply, 400, 'invalid')
+
+    rename(deps, viewer.id, input.display_name)
+    const saved = accountOf(db, viewer.id)
+
+    return saved === undefined ? fail(reply, 404, 'not_found') : reply.send(toMe(config, saved))
+  })
+
+  app.post('/api/logout', (request, reply) => {
+    const token = bearerOf(request)
+    if (token !== undefined) endSession(deps, token)
+
+    return reply.code(204).send()
+  })
+}

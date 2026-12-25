@@ -1,0 +1,83 @@
+import { describe, expect, test } from 'vitest'
+
+import { diffWords } from './diff.ts'
+import { absoluteHtml, excerptOf, renderMarkdown } from './markdown.ts'
+import { sanitiseSvg } from './svg.ts'
+
+describe('renderMarkdown', () => {
+  test('renders the usual markdown', () => {
+    const html = renderMarkdown('**bold** and *soft*\nnext line\n\n- one\n- two')
+
+    expect(html).toContain('<strong>bold</strong>')
+    expect(html).toContain('<em>soft</em>')
+    expect(html).toContain('<br>')
+    expect(html).toContain('<li>one</li>')
+  })
+
+  test('shows typed html as text instead of running it', () => {
+    const html = renderMarkdown('<script>alert(1)</script> <img src=x onerror=alert(1)>')
+
+    expect(html).not.toContain('<script')
+    expect(html).not.toContain('<img')
+    expect(html).toContain('&lt;script&gt;')
+  })
+
+  test('keeps only web and mail links and marks them as user content', () => {
+    const html = renderMarkdown('[bad](javascript:alert(1)) [good](https://example.org)')
+
+    expect(html).not.toContain('javascript:')
+    expect(html).toContain('href="https://example.org"')
+    expect(html).toContain('rel="nofollow ugc noopener noreferrer"')
+  })
+
+  test('keeps uploaded pictures and drops pictures from elsewhere', () => {
+    const html = renderMarkdown('![mine](/api/images/abc123) ![theirs](https://tracker.example/x.png)')
+
+    expect(html).toContain('src="/api/images/abc123"')
+    expect(html).not.toContain('tracker.example')
+    expect(absoluteHtml(html, 'https://c.example')).toContain('src="https://c.example/api/images/abc123"')
+  })
+
+  test('pushes headings below the page headings', () => {
+    expect(renderMarkdown('# Big')).toBe('<h4>Big</h4>')
+  })
+})
+
+describe('excerptOf', () => {
+  test('strips markup and cuts long text', () => {
+    expect(excerptOf('**Hi** [there](https://e.org) ![x](/api/images/a)')).toBe('Hi there')
+    expect(excerptOf('word '.repeat(100), 20)).toHaveLength(20)
+  })
+})
+
+describe('sanitiseSvg', () => {
+  test('removes scripts, handlers, links and outside references', () => {
+    const clean = sanitiseSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" onload="alert(1)">' +
+        '<script>alert(1)</script><circle r="4" onclick="x()"/>' +
+        '<a href="javascript:alert(1)"><text>hi</text></a>' +
+        '<image href="https://tracker.example/x.png"/><foreignObject><div>x</div></foreignObject></svg>',
+    )
+
+    expect(clean).toContain('<circle r="4"/>')
+    expect(clean).toContain('viewBox="0 0 10 10"')
+    expect(clean).not.toMatch(/script|onload|onclick|javascript|tracker|foreignObject|<a /i)
+  })
+
+  test('refuses what is not a drawing', () => {
+    expect(sanitiseSvg('<p>hello</p>')).toBeUndefined()
+    expect(sanitiseSvg('<svg><script>alert(1)</script></svg>')).toBeUndefined()
+  })
+})
+
+describe('diffWords', () => {
+  test('marks what was removed and added', () => {
+    expect(diffWords('bake for 20 minutes', 'bake for 25 minutes exactly')).toEqual([
+      { op: 'same', text: 'bake for ' },
+      { op: 'removed', text: '20' },
+      { op: 'added', text: '25' },
+      { op: 'same', text: ' minutes' },
+      { op: 'added', text: ' exactly' },
+    ])
+  })
+})

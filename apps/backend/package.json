@@ -1,0 +1,34 @@
+{
+  "name": "oratorium-backend",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.ts",
+    "dev": "node --watch src/server.ts",
+    "test": "vitest run",
+    "check": "tsc --noEmit && oxlint -c ../../.oxlintrc.json --type-aware",
+    "fix": "oxfmt . && oxlint -c ../../.oxlintrc.json --fix",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@oratorium/shared": "workspace:*",
+    "dompurify": "^3",
+    "drizzle-orm": "1.0.0-rc.5-5935859",
+    "fastify": "^5.12.4",
+    "jsdom": "^31",
+    "marked": "^18.4.2",
+    "nodemailer": "10.6.8",
+    "sharp": "^0.35.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30",
+    "@types/node": "^24",
+    "@types/nodemailer": "^8",
+    "drizzle-kit": "1.0.0-rc.5-5935859",
+    "vitest": "^5"
+  }
+}

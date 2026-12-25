@@ -1,0 +1,351 @@
+import type { Comment, ModerationList, Person, Provider, Site, Thread, Version } from '@oratorium/shared'
+
+import sharp from 'sharp'
+import { describe, expect, test } from 'vitest'
+
+import { HOST, testApp } from './testing/harness.ts'
+
+const OWN = 'https://comments.example.org'
+
+const siteBody = (overrides: Record<string, unknown> = {}) => ({
+  id: 'blog',
+  name: 'Field notes',
+  origins: [`${HOST}/`],
+  moderation: 'open',
+  notify: 'none',
+  owner_ids: [],
+  ...overrides,
+})
+
+const setup = async (overrides: Record<string, unknown> = {}) => {
+  const made = testApp()
+  const admin = made.person('Fredrik', { admin: true, origin: OWN })
+  const created = await made.app.inject({
+    method: 'POST',
+    url: '/api/admin/sites',
+    headers: admin.headers,
+    payload: siteBody(overrides),
+  })
+  expect(created.statusCode).toBe(201)
+
+  const post = (
+    who: { headers: Record<string, string> },
+    markdown: string,
+    parent_id: string | null = null,
+  ) =>
+    made.app.inject({
+      method: 'POST',
+      url: '/api/sites/blog/comments',
+      headers: who.headers,
+      payload: {
+        page_key: 'post-1',
+        page_url: `${HOST}/post-1`,
+        page_title: 'Post one',
+        parent_id,
+        markdown,
+      },
+    })
+
+  const thread = async (who?: { headers: Record<string, string> }) =>
+    (
+      await made.app.inject({
+        url: '/api/sites/blog/thread?page=post-1',
+        headers: who?.headers ?? { origin: HOST },
+      })
+    ).json<Thread>()
+
+  return { ...made, admin, post, thread }
+}
+
+describe('threads', () => {
+  test('a comment shows to everyone, with one level of replies', async () => {
+    const { person, post, thread } = await setup()
+    const anna = person('Anna')
+    const bo = person('Bo')
+
+    const first = (await post(anna, 'Hello **there**')).json<Comment>()
+    const reply = (await post(bo, 'A reply', first.id)).json<Comment>()
+    const deeper = (await post(anna, '@Bo thanks', reply.id)).json<Comment>()
+
+    expect(first.status).toBe('visible')
+    expect(reply.parent_id).toBe(first.id)
+    expect(deeper.parent_id).toBe(first.id)
+
+    const seen = await thread()
+    expect(seen.me).toBeNull()
+    expect(seen.comments.map((entry) => entry.id)).toEqual([first.id, reply.id, deeper.id])
+    expect(seen.comments[0]?.html).toContain('<strong>there</strong>')
+    expect(seen.comments[0]?.markdown).toBeNull()
+    expect((await thread(anna)).comments[0]?.markdown).toBe('Hello **there**')
+  })
+
+  test('refuses pages on addresses the site does not list', async () => {
+    const { app, person, post } = await setup()
+    const anna = person('Anna')
+
+    const read = await app.inject({
+      url: '/api/sites/blog/thread?page=post-1',
+      headers: { origin: 'https://elsewhere.example' },
+    })
+    expect(read.statusCode).toBe(403)
+
+    const stolen = await post({ headers: { ...anna.headers, origin: 'https://elsewhere.example' } }, 'Hi')
+    expect(stolen.statusCode).toBe(403)
+
+    const onServer = await post({ headers: { ...anna.headers, origin: OWN } }, 'Hi')
+    expect(onServer.statusCode).toBe(401)
+  })
+
+  test('needs a signed-in person to write', async () => {
+    const { post } = await setup()
+
+    expect((await post({ headers: { origin: HOST } }, 'Hi')).statusCode).toBe(401)
+  })
+
+  test('every edit is kept and anyone can read the history', async () => {
+    const { app, person, post, thread } = await setup()
+    const anna = person('Anna')
+    const bo = person('Bo')
+    const first = (await post(anna, 'Bake for 20 minutes')).json<Comment>()
+
+    const refused = await app.inject({
+      method: 'PUT',
+      url: `/api/comments/${first.id}`,
+      headers: bo.headers,
+      payload: { markdown: 'Mine now' },
+    })
+    expect(refused.statusCode).toBe(403)
+
+    const saved = await app.inject({
+      method: 'PUT',
+      url: `/api/comments/${first.id}`,
+      headers: anna.headers,
+      payload: { markdown: 'Bake for 25 minutes' },
+    })
+    expect(saved.json<Comment>().version_count).toBe(2)
+    expect((await thread()).comments[0]?.edited_at).not.toBeNull()
+
+    const versions = (
+      await app.inject({ url: `/api/comments/${first.id}/versions`, headers: { origin: HOST } })
+    ).json<Version[]>()
+    expect(versions).toHaveLength(2)
+    expect(versions[1]?.diff).toContainEqual({ op: 'removed', text: '20' })
+    expect(versions[1]?.diff).toContainEqual({ op: 'added', text: '25' })
+  })
+
+  test('a removed comment leaves a marker only when it has replies', async () => {
+    const { app, person, post, thread } = await setup()
+    const anna = person('Anna')
+    const bo = person('Bo')
+    const first = (await post(anna, 'Secret text')).json<Comment>()
+    const lone = (await post(anna, 'No replies here')).json<Comment>()
+    await post(bo, 'A reply', first.id)
+
+    for (const id of [first.id, lone.id]) {
+      const gone = await app.inject({ method: 'DELETE', url: `/api/comments/${id}`, headers: anna.headers })
+      expect(gone.statusCode).toBe(204)
+    }
+
+    const seen = await thread()
+    expect(seen.comments).toHaveLength(2)
+    expect(seen.comments[0]).toMatchObject({ id: first.id, tombstone: 'removed', author: null, html: '' })
+    expect((await app.inject({ url: `/api/comments/${first.id}/versions` })).statusCode).toBe(404)
+  })
+})
+
+describe('moderation', () => {
+  test('holds the first comment from a new person until an owner approves it', async () => {
+    const { app, person, post, thread, admin, mails } = await setup({ moderation: 'first', notify: 'held' })
+    const owner = person('Olga')
+    const anna = person('Anna')
+    await app.inject({
+      method: 'PUT',
+      url: '/api/admin/sites/blog',
+      headers: admin.headers,
+      payload: siteBody({ moderation: 'first', notify: 'held', owner_ids: [owner.id] }),
+    })
+
+    const held = (await post(anna, 'First words')).json<Comment>()
+    expect(held.status).toBe('pending')
+    expect((await thread()).comments).toHaveLength(0)
+    expect((await thread(anna)).comments[0]?.status).toBe('pending')
+    expect((await thread(owner)).can_moderate).toBe(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(mails).toHaveLength(1)
+    expect(mails[0]?.to).toEqual(['olga@example.org'])
+
+    const queue = (
+      await app.inject({ url: '/api/moderation/comments', headers: owner.headers })
+    ).json<ModerationList>()
+    expect(queue.pending_count).toBe(1)
+    expect(queue.comments[0]).toMatchObject({ id: held.id, author: { name: 'Anna', email: null } })
+
+    const denied = await app.inject({
+      method: 'POST',
+      url: `/api/comments/${held.id}/status`,
+      headers: anna.headers,
+      payload: { status: 'visible' },
+    })
+    expect(denied.statusCode).toBe(403)
+
+    const approved = await app.inject({
+      method: 'POST',
+      url: `/api/comments/${held.id}/status`,
+      headers: owner.headers,
+      payload: { status: 'visible' },
+    })
+    expect(approved.statusCode).toBe(200)
+    expect((await thread()).comments).toHaveLength(1)
+    expect((await post(anna, 'Second words')).json<Comment>().status).toBe('visible')
+    expect((await post(owner, 'From the owner')).json<Comment>().author?.owner).toBe(true)
+  })
+
+  test('a hidden comment stays readable to its author and leaves a marker above replies', async () => {
+    const { app, person, post, thread, admin } = await setup()
+    const anna = person('Anna')
+    const bo = person('Bo')
+    const first = (await post(anna, 'Rude words')).json<Comment>()
+    await post(bo, 'A reply', first.id)
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/comments/${first.id}/status`,
+      headers: admin.headers,
+      payload: { status: 'hidden' },
+    })
+
+    const seen = await thread()
+    expect(seen.comments[0]).toMatchObject({ tombstone: 'hidden', author: null, html: '' })
+    expect(seen.comments).toHaveLength(2)
+    expect((await thread(anna)).comments[0]).toMatchObject({ status: 'hidden', tombstone: null })
+  })
+
+  test('a blocked person can read but not write, and their comments can be hidden with them', async () => {
+    const { app, person, post, thread, admin } = await setup()
+    const troll = person('Troll')
+    await post(troll, 'Buy my things')
+
+    const blocked = await app.inject({
+      method: 'POST',
+      url: `/api/admin/people/${troll.id}/block`,
+      headers: admin.headers,
+      payload: { note: 'Spam', hide_comments: true },
+    })
+    expect(blocked.statusCode).toBe(204)
+
+    expect((await post(troll, 'More things')).statusCode).toBe(403)
+    expect((await thread()).comments).toHaveLength(0)
+    expect((await thread(troll)).me?.blocked).toBe(true)
+
+    const people = (await app.inject({ url: '/api/admin/people', headers: admin.headers })).json<Person[]>()
+    expect(people.find((entry) => entry.id === troll.id)).toMatchObject({ blocked_note: 'Spam' })
+
+    await app.inject({ method: 'POST', url: `/api/admin/people/${troll.id}/unblock`, headers: admin.headers })
+    expect((await post(troll, 'I am back')).statusCode).toBe(201)
+  })
+})
+
+describe('admin', () => {
+  test('is closed to everyone but admins signed in on the server itself', async () => {
+    const { app, person } = await setup()
+    const anna = person('Anna')
+    const adminOnBlog = person('Fredrik', { admin: true, origin: HOST })
+
+    for (const headers of [{}, anna.headers, adminOnBlog.headers]) {
+      expect((await app.inject({ url: '/api/admin/sites', headers })).statusCode).toBe(403)
+    }
+  })
+
+  test('the setup token opens it until the first admin exists', async () => {
+    const { app, person } = testApp()
+    const headers = { 'x-setup-token': 'setup-token' }
+
+    expect((await app.inject({ url: '/api/admin/providers', headers })).statusCode).toBe(200)
+    expect(
+      (await app.inject({ url: '/api/admin/providers', headers: { 'x-setup-token': 'no' } })).statusCode,
+    ).toBe(403)
+
+    person('Fredrik', { admin: true, origin: OWN })
+    expect((await app.inject({ url: '/api/admin/providers', headers })).statusCode).toBe(403)
+  })
+
+  test('saves sites and never gives a provider secret back', async () => {
+    const { app, admin } = await setup()
+
+    const sites = (await app.inject({ url: '/api/admin/sites', headers: admin.headers })).json<Site[]>()
+    expect(sites[0]).toMatchObject({ id: 'blog', origins: [HOST], comment_count: 0 })
+
+    const made = await app.inject({
+      method: 'POST',
+      url: '/api/admin/providers',
+      headers: admin.headers,
+      payload: {
+        id: 'google',
+        kind: 'oidc',
+        label: 'Google',
+        issuer: 'https://accounts.google.com',
+        client_id: 'abc',
+        client_secret: 'shh',
+      },
+    })
+    expect(made.statusCode).toBe(201)
+    expect(made.body).not.toContain('shh')
+    expect(made.json<Provider>()).toMatchObject({
+      has_secret: true,
+      redirect_uri: 'https://comments.example.org/auth/google/callback',
+    })
+
+    const dev = await app.inject({
+      method: 'POST',
+      url: '/api/admin/providers',
+      headers: admin.headers,
+      payload: { id: 'dev', kind: 'dev', label: 'Test' },
+    })
+    expect(dev.statusCode).toBe(400)
+  })
+})
+
+describe('pictures', () => {
+  test('re-encodes photos, cleans drawings and refuses the rest', async () => {
+    const { app, person } = await setup()
+    const anna = person('Anna')
+    const upload = (body: Buffer, type: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/images',
+        headers: { ...anna.headers, 'content-type': type },
+        payload: body,
+      })
+
+    const png = await sharp({ create: { width: 2400, height: 1200, channels: 3, background: '#a33' } })
+      .png()
+      .toBuffer()
+    const photo = await upload(png, 'image/png')
+    expect(photo.statusCode).toBe(201)
+
+    const served = await app.inject({ url: photo.json<{ path: string }>().path })
+    expect(served.headers['content-type']).toBe('image/webp')
+    expect((await sharp(served.rawPayload).metadata()).width).toBe(1600)
+
+    const drawing = await upload(
+      Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="4" height="4"/></svg>',
+      ),
+      'image/svg+xml',
+    )
+    const svg = await app.inject({ url: drawing.json<{ path: string }>().path })
+    expect(svg.headers['content-type']).toBe('image/svg+xml')
+    expect(svg.headers['content-security-policy']).toContain('sandbox')
+    expect(svg.body).toContain('<rect')
+    expect(svg.body).not.toContain('script')
+
+    expect((await upload(Buffer.from('not a picture'), 'image/png')).statusCode).toBe(415)
+    const anonymous = await app.inject({
+      method: 'POST',
+      url: '/api/images',
+      headers: { 'content-type': 'image/png' },
+      payload: png,
+    })
+    expect(anonymous.statusCode).toBe(401)
+  })
+})

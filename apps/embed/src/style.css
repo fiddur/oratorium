@@ -515,12 +515,13 @@ ins {
 }
 
 .stars {
-  color: var(--a);
+  color: var(--q);
   letter-spacing: 1px;
   white-space: nowrap;
 }
-.stars .off {
-  color: color-mix(in srgb, var(--o-fg) 68%, transparent);
+.stars .on,
+.sum .stars {
+  color: var(--a);
 }
 .sum {
   font-size: 0.875em;
@@ -570,5 +571,14 @@ ins {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  cursor: pointer;
+}
+.share {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 0.875em;
+  color: var(--q);
   cursor: pointer;
 }

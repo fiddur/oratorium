@@ -1,13 +1,22 @@
 import path from 'node:path'
 
+import type { Deps } from './deps.ts'
+
 import { buildApp } from './app.ts'
 import { readConfig } from './config.ts'
 import { createDb } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { createMailer } from './mail.ts'
 import { adminExists } from './services/accounts.ts'
+import { checkReplies, createMemory } from './services/fedi-replies.ts'
+import { resumeShares } from './services/fediverse.ts'
 import { isPublicHost } from './services/net.ts'
+import { createPace } from './services/pace.ts'
 import { createSandbox } from './services/sandbox.ts'
+
+const READ_EVERY_MS = 60_000
+
+const NOTICES_AN_HOUR = 20
 
 const config = readConfig(process.env)
 const handle = createDb({ url: path.join(config.data_dir, 'oratorium.sqlite') })
@@ -15,21 +24,38 @@ runMigrations(handle)
 
 const sandbox = createSandbox()
 
-const app = buildApp(
-  {
-    db: handle.db,
-    config,
-    now: () => new Date(),
-    fetch,
-    public_host: isPublicHost,
-    sandbox: sandbox.run,
-    send_mail: createMailer(config),
-    warn: (message) => app.log.warn(message),
-  },
-  { logger: true },
-)
+const deps: Deps = {
+  db: handle.db,
+  config,
+  now: () => new Date(),
+  fetch,
+  public_host: isPublicHost,
+  sandbox: sandbox.run,
+  send_mail: createMailer(config),
+  warn: (message) => app.log.warn(message),
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}
+
+const app = buildApp(deps, { logger: true })
+
+const mayNotify = createPace(NOTICES_AN_HOUR, 3_600_000)
+const memory = createMemory()
+const reading = { busy: false }
+const reader = setInterval(() => {
+  if (reading.busy) return
+
+  reading.busy = true
+  void resumeShares(deps)
+    .then(() => checkReplies(deps, (siteId) => mayNotify(siteId, Date.now()), memory))
+    .catch((failure: unknown) => app.log.warn(`Could not read fediverse replies: ${String(failure)}`))
+    .then(() => {
+      reading.busy = false
+    })
+}, READ_EVERY_MS)
+reader.unref()
 
 const stop = async () => {
+  clearInterval(reader)
   await app.close()
   sandbox.close()
   handle.close()

@@ -17,10 +17,11 @@ import type { Deps } from '../deps.ts'
 import type { Account } from './accounts.ts'
 
 import { countOf } from '../db/count.ts'
-import { account, comment, commentVersion, page, site, siteOwner } from '../db/schema.ts'
+import { account, comment, commentVersion, fediStatus, page, site, siteOwner } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
 import { avatarUrl } from './accounts.ts'
 import { diffWords } from './diff.ts'
+import { linkOf, statusOf } from './fediverse.ts'
 import { releaseImages } from './images.ts'
 import { absoluteHtml } from './markdown.ts'
 
@@ -30,7 +31,7 @@ type CommentRow = typeof comment.$inferSelect
 
 type VersionRow = typeof commentVersion.$inferSelect
 
-const MAX_VERSIONS = 30
+export const MAX_VERSIONS = 30
 
 const KEPT_DIFFS = 300
 
@@ -40,6 +41,7 @@ interface Entry {
   latest: VersionRow
   version_count: number
   public_count: number
+  fediverse_url: string | null
 }
 
 export const ownerIds = (db: Database, siteId: string): Set<string> =>
@@ -71,10 +73,12 @@ const entriesWhere = (db: Database, where: SQL | undefined): Entry[] =>
       latest: commentVersion,
       version_count: VERSION_COUNT,
       public_count: PUBLIC_COUNT,
+      fediverse_url: fediStatus.url,
     })
     .from(comment)
     .innerJoin(account, eq(account.id, comment.account_id))
     .innerJoin(commentVersion, and(eq(commentVersion.comment_id, comment.id), LATEST))
+    .leftJoin(fediStatus, eq(fediStatus.comment_id, comment.id))
     .where(where)
     .orderBy(comment.created_at, sql`"comment".rowid`)
     .all()
@@ -88,7 +92,7 @@ interface View {
 }
 
 const toComment = ({ deps, viewer, owners, moderator, ratings }: View, entry: Entry): Comment => {
-  const mine = viewer?.id === entry.comment.account_id
+  const mine = viewer?.id === entry.comment.account_id && entry.author.kind === 'local'
   const versions = mine || moderator ? entry.version_count : Math.max(entry.public_count, 1)
 
   return {
@@ -97,6 +101,7 @@ const toComment = ({ deps, viewer, owners, moderator, ratings }: View, entry: En
     author: {
       id: entry.author.id,
       name: entry.author.display_name,
+      url: entry.author.remote_url,
       avatar_url: avatarUrl(deps.config, entry.author),
       owner: owners.has(entry.author.id),
     },
@@ -104,6 +109,7 @@ const toComment = ({ deps, viewer, owners, moderator, ratings }: View, entry: En
     markdown: mine ? entry.latest.markdown : null,
     status: entry.comment.status,
     rating: ratings ? entry.latest.rating : null,
+    fediverse_url: entry.fediverse_url,
     tombstone: null,
     created_at: entry.comment.created_at,
     edited_at: versions > 1 ? entry.latest.created_at : null,
@@ -126,6 +132,7 @@ const toTombstone = (entry: Entry): Comment => ({
   markdown: null,
   status: 'visible',
   rating: null,
+  fediverse_url: null,
   tombstone: stoneOf(entry),
   created_at: entry.comment.created_at,
   edited_at: null,
@@ -228,7 +235,7 @@ const ensurePage = (db: Reader, at: string, siteId: string, input: CommentInput)
   return id
 }
 
-const trusted = (db: Database, siteId: string, accountId: string): boolean =>
+export const trusted = (db: Database, siteId: string, accountId: string): boolean =>
   db
     .select({ id: comment.id })
     .from(comment)
@@ -288,6 +295,10 @@ const answerable = (
   parent.removed_at === null &&
   (parent.status === 'visible' || parent.account_id === viewer.id || canModerate(db, row.id, viewer))
 
+const shareable = (db: Database, viewer: Account, parent: CommentRow | undefined): boolean =>
+  linkOf(db, viewer.id) !== undefined &&
+  (parent === undefined || statusOf(db, parent.parent_id ?? parent.id) !== undefined)
+
 export const createComment = (
   deps: Deps,
   row: SiteRow,
@@ -324,6 +335,7 @@ export const createComment = (
         parent_id: parent === undefined ? null : (parent.parent_id ?? parent.id),
         account_id: viewer.id,
         status,
+        share: input.share && shareable(db, viewer, parent),
         created_at: at,
       })
       .run()

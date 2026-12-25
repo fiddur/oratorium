@@ -12,8 +12,8 @@ export const Stars = ({ rating, label }: { rating: number; label?: string }) => 
     aria-label={label}
     aria-hidden={label === undefined}
   >
-    {'★'.repeat(Math.min(Math.max(rating, 0), 5))}
-    <span class="off">{'☆'.repeat(5 - Math.min(Math.max(rating, 0), 5))}</span>
+    <span class="on">{'★'.repeat(Math.min(Math.max(rating, 0), 5))}</span>
+    {'☆'.repeat(5 - Math.min(Math.max(rating, 0), 5))}
   </span>
 )
 

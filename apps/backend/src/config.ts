@@ -12,6 +12,7 @@ export interface Config {
   embed_dist: string
   admin_dist: string
   dev_login: boolean
+  dev_fediverse: string | undefined
   smtp_url: string | undefined
   mail_from: string
   session_ttl_seconds: number
@@ -54,6 +55,7 @@ export const readConfig = (env: Env): Config => {
     embed_dist: path.resolve(env.EMBED_DIST ?? path.join(apps, 'embed', 'dist')),
     admin_dist: path.resolve(env.ADMIN_DIST ?? path.join(apps, 'admin', 'dist')),
     dev_login: env.DEV_LOGIN === '1',
+    dev_fediverse: env.DEV_LOGIN === '1' ? present(env.DEV_FEDIVERSE)?.replace(/\/+$/, '') : undefined,
     smtp_url: present(env.SMTP_URL),
     mail_from: present(env.MAIL_FROM) ?? `Oratorium <no-reply@${new URL(public_url).hostname}>`,
     session_ttl_seconds: 60 * 60 * 24 * 90,

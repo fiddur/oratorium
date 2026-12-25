@@ -16,3 +16,5 @@
 - To try it by hand: `DEV_LOGIN=1 pnpm dev:backend`, then `node tryouts/seed.mjs http://localhost:3000 <setup token>`
   and open `/demo` and `/admin/`. `node tryouts/widget.cjs http://localhost:3000` walks through the widget in a
   browser (needs Playwright); run it when a reader-facing flow changed.
+  `tryouts/fediverse.cjs` does the same for signing in and posting with a fediverse account, against
+  `tryouts/mastodon.mjs` (see the README).

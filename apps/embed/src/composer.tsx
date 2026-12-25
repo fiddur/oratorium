@@ -168,6 +168,75 @@ const Bar = ({ tab, onTab, tools }: { tab: Tab; onTab: (tab: Tab) => void; tools
   )
 }
 
+const Linked = ({ me }: { me: Me }) => {
+  const { api, t, thread, signIn, reload } = useShared()
+  const offered = thread.providers.find((provider) => provider.kind === 'mastodon')
+
+  if (me.fediverse !== null) {
+    return (
+      <button
+        class="lk"
+        type="button"
+        onClick={() => void api.call('/api/me/fediverse', { method: 'DELETE' }).then(reload)}
+      >
+        {t.disconnect(me.fediverse.handle)}
+      </button>
+    )
+  }
+
+  return offered === undefined ? null : (
+    <button class="lk" type="button" onClick={() => signIn(offered.id, true)}>
+      {t.connect(offered.label)}
+    </button>
+  )
+}
+
+const SHARE_KEY = 'oratorium-share'
+
+const useShare = () => {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem(SHARE_KEY) !== '0'
+    } catch {
+      return true
+    }
+  })
+
+  const choose = (value: boolean): void => {
+    setOn(value)
+    try {
+      if (value) localStorage.removeItem(SHARE_KEY)
+      else localStorage.setItem(SHARE_KEY, '0')
+    } catch {
+      return
+    }
+  }
+
+  return { on, choose }
+}
+
+const sharesAs = (thread: Thread, { editing, parent }: Props): string | undefined =>
+  editing !== undefined || (parent !== undefined && parent.fediverse_url === null)
+    ? undefined
+    : thread.me?.fediverse?.handle
+
+interface ShareProps {
+  handle: string | undefined
+  on: boolean
+  onChoose: (value: boolean) => void
+}
+
+const Share = ({ handle, on, onChoose }: ShareProps) => {
+  const { t } = useShared()
+
+  return handle === undefined ? null : (
+    <label class="share">
+      <input type="checkbox" checked={on} onChange={(event) => onChoose(event.currentTarget.checked)} />
+      {t.share(handle)}
+    </label>
+  )
+}
+
 const Who = ({ me }: { me: Me }) => {
   const { api, t, signOut, reload } = useShared()
   const [naming, setNaming] = useState<string | undefined>()
@@ -190,6 +259,7 @@ const Who = ({ me }: { me: Me }) => {
           <button class="lk" type="button" onClick={() => setNaming(me.name)}>
             {t.change_name}
           </button>
+          <Linked me={me} />
           <button class="lk" type="button" onClick={signOut}>
             {t.sign_out}
           </button>
@@ -364,13 +434,9 @@ const Rate = ({ offered, rating, onRate }: RateProps) => {
 const starsKey = (key: string): string => `${key}:stars`
 
 const readStars = (key: string): number | null => {
-  try {
-    const kept = Number(localStorage.getItem(starsKey(key)))
+  const kept = Number(readDraft(starsKey(key)))
 
-    return Number.isInteger(kept) && kept >= 1 && kept <= 5 ? kept : null
-  } catch {
-    return null
-  }
+  return Number.isInteger(kept) && kept >= 1 && kept <= 5 ? kept : null
 }
 
 const useStars = (key: string, editing: Comment | undefined) => {
@@ -378,14 +444,7 @@ const useStars = (key: string, editing: Comment | undefined) => {
 
   const rate = (value: number | null): void => {
     setRating(value)
-    if (editing !== undefined) return
-
-    try {
-      if (value === null) localStorage.removeItem(starsKey(key))
-      else localStorage.setItem(starsKey(key), String(value))
-    } catch {
-      return
-    }
+    if (editing === undefined) writeDraft(starsKey(key), value === null ? '' : String(value))
   }
 
   return { rating, rate }
@@ -465,6 +524,8 @@ export const Composer = (props: Props) => {
   const [dropping, setDropping] = useState(false)
   const { rating, rate } = useStars(draftKey(page, props), editing)
   const rates = ratesStars(thread, props)
+  const shared = useShare()
+  const handle = sharesAs(thread, props)
   const field = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const me = thread.me
@@ -519,6 +580,7 @@ export const Composer = (props: Props) => {
             parent_id: parent?.id ?? null,
             markdown: text,
             rating: rates ? rating : null,
+            share: handle !== undefined && shared.on,
           },
         })
       : api.call<Comment>(`/api/comments/${editing.id}`, {
@@ -626,6 +688,7 @@ export const Composer = (props: Props) => {
       </div>
 
       <Rate offered={rates} rating={rating} onRate={rate} />
+      <Share handle={handle} on={shared.on} onChoose={shared.choose} />
 
       {problem !== undefined && (
         <p class="problem" role="alert">

@@ -9,6 +9,7 @@ import type { Deps } from '../deps.ts'
 
 import { account, image } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
+import { limited } from './net.ts'
 import { createGate } from './pace.ts'
 import { kindOf } from './picture-bytes.ts'
 
@@ -177,20 +178,6 @@ export const avatarFile = (config: Config, accountId: string): string =>
 
 const MAX_AVATAR_BYTES = 5_000_000
 
-const limited = async (body: Response['body']): Promise<Buffer | undefined> => {
-  if (body === null) return undefined
-
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for await (const chunk of body) {
-    total += chunk.length
-    if (total > MAX_AVATAR_BYTES) return undefined
-    chunks.push(chunk)
-  }
-
-  return Buffer.concat(chunks)
-}
-
 const fetchPicture = async (deps: Deps, url: string, hops: number): Promise<Buffer | undefined> => {
   const target = URL.parse(url)
   if (target?.protocol !== 'https:' || !(await deps.public_host(target.hostname))) return undefined
@@ -202,7 +189,7 @@ const fetchPicture = async (deps: Deps, url: string, hops: number): Promise<Buff
   }
   if (!answered.ok || Number(answered.headers.get('content-length') ?? 0) > MAX_AVATAR_BYTES) return undefined
 
-  return limited(answered.body)
+  return limited(answered.body, MAX_AVATAR_BYTES)
 }
 
 export const storeAvatar = async (deps: Deps, accountId: string, url: string): Promise<void> => {

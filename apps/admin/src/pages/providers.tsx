@@ -50,6 +50,15 @@ const DEV: Preset = {
   issuer: '',
 }
 
+const MASTODON: Preset = {
+  key: 'mastodon',
+  name: 'Mastodon and the fediverse',
+  kind: 'mastodon',
+  id: 'mastodon',
+  label: 'Mastodon',
+  issuer: '',
+}
+
 const PRESETS: Preset[] = [
   GOOGLE,
   {
@@ -79,6 +88,7 @@ const PRESETS: Preset[] = [
     issuer: 'https://gitlab.com',
     where: { text: 'GitLab applications page', href: 'https://gitlab.com/-/user_settings/applications' },
   },
+  MASTODON,
   OTHER,
   DEV,
 ]
@@ -86,6 +96,7 @@ const PRESETS: Preset[] = [
 const KINDS: Record<ProviderKind, string> = {
   oidc: 'OpenID Connect',
   facebook: 'Facebook Login',
+  mastodon: 'Mastodon and the fediverse',
   dev: 'Test sign-in',
 }
 
@@ -254,15 +265,17 @@ const draftOf = (provider: Provider | undefined, fallback: Preset): Draft => {
   }
 }
 
+const keyless = (kind: ProviderKind): boolean => kind === 'dev' || kind === 'mastodon'
+
 const bodyOf = (draft: Draft, kind: ProviderKind) => ({
   id: draft.id,
   kind,
   label: draft.label,
   issuer: kind === 'oidc' ? draft.issuer.trim() : null,
-  client_id: kind === 'dev' ? '' : draft.client_id,
-  scopes: kind === 'dev' ? '' : draft.scopes,
+  client_id: keyless(kind) ? '' : draft.client_id,
+  scopes: keyless(kind) ? '' : draft.scopes,
   enabled: draft.enabled,
-  ...(kind === 'dev' || draft.client_secret === '' ? {} : { client_secret: draft.client_secret }),
+  ...(keyless(kind) || draft.client_secret === '' ? {} : { client_secret: draft.client_secret }),
 })
 
 interface PartProps {
@@ -489,12 +502,23 @@ export const ProviderForm = ({
         <Issuer api={api} issuer={draft.issuer} change={(issuer) => set({ issuer })} />
       ) : null}
 
-      {kind === 'dev' ? (
+      {kind === 'mastodon' && (
+        <p class="hint">
+          People type the server their account lives on and sign in there. Nothing needs registering:
+          Oratorium introduces itself to each server the first time someone uses it. It asks for leave to read
+          the profile and to post, and posts a comment from the person's account only while they leave the box
+          ticked. Replies to such a post are shown under the comment.
+        </p>
+      )}
+
+      {kind === 'dev' && (
         <p class="hint">
           Test sign-in lets anyone sign in under any name, without a password. It is for trying things out and
           only works while the server runs with DEV_LOGIN=1.
         </p>
-      ) : (
+      )}
+
+      {keyless(kind) ? null : (
         <>
           <Redirect
             address={

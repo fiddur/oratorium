@@ -55,7 +55,7 @@ export const registerAdminRoutes = (app: FastifyInstance, deps: Deps): void => {
   app.get('/api/admin/me', (request, reply) => {
     const viewer = viewerOf(request, deps)
     const answer: AdminMe = {
-      me: viewer === undefined ? null : toMe(config, viewer),
+      me: viewer === undefined ? null : toMe(deps, viewer),
       owner_of: viewer === undefined || viewer.role === 'admin' ? [] : moderatedSites(deps, viewer),
       setup_open: !adminExists(db),
       dev_login: config.dev_login,

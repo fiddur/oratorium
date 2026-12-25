@@ -24,13 +24,14 @@ input{font:inherit;padding:12px 14px;border:1px solid var(--line);border-radius:
 .foot{margin-top:auto;font-size:.8125rem;color:var(--quiet)}
 `
 
-const shell = (title: string, body: Html, script = false): string =>
+const shell = (title: string, body: Html, script = false, onward?: string): string =>
   html`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
+        ${onward === undefined ? '' : html`<meta http-equiv="refresh" content="0;url=${onward}" />`}
         <title>${title}</title>
         <style>
           ${raw(STYLE)}
@@ -115,6 +116,38 @@ export const failedPage = (reason: string): string =>
       <p>Close this window and try again from the page.</p>`,
   )
 
+export interface ConfirmView {
+  state: string
+  nonce: string
+  account: string
+  person: string
+  host: string
+}
+
+export const confirmPage = ({ state, nonce, account, person, host }: ConfirmView): string =>
+  shell(
+    'Connect this account?',
+    html`<div>
+        <h1>Connect ${account}?</h1>
+        <p class="quiet">
+          Someone signed in on <strong>${host}</strong> under the name “<strong>${person}</strong>” asked for
+          this. That name is one they chose themselves. Go on only if that is you.
+        </p>
+      </div>
+      <form class="list" method="post" action="/auth/connect">
+        <input type="hidden" name="state" value="${state}" />
+        <input type="hidden" name="nonce" value="${nonce}" />
+        <button class="idp" type="submit" name="choice" value="yes">Connect</button>
+        <button class="idp" type="submit" name="choice" value="no">Cancel</button>
+      </form>
+      <div class="small quiet">
+        <p>
+          Connecting lets that person sign in here with ${account}, and post from it when they write a
+          comment. If someone sent you a link that led to this page, choose Cancel.
+        </p>
+      </div>`,
+  )
+
 export const devPage = (state: string): string =>
   shell(
     'Test sign-in',
@@ -127,6 +160,58 @@ export const devPage = (state: string): string =>
         <label>Name <input name="name" required maxlength="60" autofocus /></label>
         <button class="idp" type="submit">Continue</button>
       </form>`,
+  )
+
+export interface ServerView {
+  state: string
+  provider: PublicProvider
+  problem: string | undefined
+}
+
+export const serverPage = ({ state, provider, problem }: ServerView): string =>
+  shell(
+    `Sign in with ${provider.label}`,
+    html`<div>
+        <h1>Where is your account?</h1>
+        <p class="quiet">
+          ${provider.label} accounts live on many servers. Type yours, or your whole handle.
+        </p>
+      </div>
+      <form class="list" method="post" action="/auth/start/${provider.id}">
+        <input type="hidden" name="state" value="${state}" />
+        <label
+          >Your server or handle
+          <input
+            name="server"
+            required
+            maxlength="300"
+            autofocus
+            autocapitalize="none"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="mastodon.social or @you@mastodon.social"
+        /></label>
+        ${problem === undefined ? '' : html`<p role="alert">${problem}</p>`}
+        <button class="idp" type="submit">Continue</button>
+      </form>
+      <div class="small quiet">
+        <p>
+          You sign in on your own server and it asks whether Oratorium may read your profile and post for you.
+          Nothing is posted unless you leave the box ticked when you write a comment.
+        </p>
+      </div>`,
+  )
+
+export const onwardPage = (host: string, target: string): string =>
+  shell(
+    'Signing in',
+    html`<div>
+        <h1>Taking you to ${host}</h1>
+        <p class="quiet">If nothing happens, use the link.</p>
+      </div>
+      <p><a class="idp" href="${target}">Continue on ${host}</a></p>`,
+    false,
+    target,
   )
 
 export const demoPage = (siteId: string): string =>

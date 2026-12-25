@@ -1,4 +1,4 @@
-import type { Comment } from '@oratorium/shared'
+import type { Author, Comment } from '@oratorium/shared'
 
 import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 
@@ -17,14 +17,18 @@ const recipients = ({ db }: Pick<Deps, 'db'>, siteId: string, authorId: string |
     .all()
     .flatMap((owner) => (owner.email === null || owner.id === authorId ? [] : [owner.email]))
 
-const wanted = (row: SiteRow, made: Comment): boolean =>
+export type Noticed = Pick<Comment, 'id' | 'status' | 'markdown' | 'rating'> & {
+  author: Pick<Author, 'id' | 'name'> | null
+}
+
+const wanted = (row: SiteRow, made: Noticed): boolean =>
   row.notify === 'all' || (row.notify === 'held' && made.status === 'pending')
 
 const mailFor = (
   { db, config }: Pick<Deps, 'db' | 'config'>,
   row: SiteRow,
   pageId: string,
-  made: Comment,
+  made: Noticed,
 ) => {
   const where = db.select().from(page).where(eq(page.id, pageId)).get()
   const name = made.author?.name ?? 'Someone'
@@ -52,7 +56,7 @@ export const notifyOwners = async (
   deps: Deps,
   row: SiteRow,
   pageId: string,
-  made: Comment,
+  made: Noticed,
   allowed: () => boolean,
 ): Promise<void> => {
   if (deps.send_mail === undefined || !wanted(row, made)) return

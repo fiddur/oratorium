@@ -70,6 +70,7 @@ to write there:
 | Path                       | What it is                                                                  |
 | -------------------------- | --------------------------------------------------------------------------- |
 | `oratorium.sqlite`         | Sites, people, comments with all their versions, provider settings.         |
+|                            | Also the access tokens of connected fediverse accounts: keep it private.    |
 | `oratorium.sqlite-wal/shm` | SQLite's write-ahead files. They belong to the database; keep them with it. |
 | `images/`                  | Pictures people added to comments, one file each (`.webp` or `.svg`).       |
 | `avatars/`                 | A small copy of each person's profile picture.                              |
@@ -138,6 +139,68 @@ was made on, and the queue and the admin pages only accept a sign-in made on the
 A person's name and picture are shown with their comments. Their email address is only shown to the
 admin.
 
+### Mastodon and the fediverse
+
+Add a provider of the kind **Mastodon** and people can sign in with an account on any server that
+speaks the Mastodon API. It needs no client id:
+the person types their server or their handle, and Oratorium introduces itself to that server the
+first time someone from there signs in. Someone who signed in another way can connect such an account
+from the widget, and disconnect it again; disconnecting hands the access back to their server. Before
+anything is connected, whoever signed in at the fediverse server is shown, on Oratorium's own page,
+which account is about to be connected to which person on which site, and has to agree. The same
+signed-in widget that asked then has to collect it. Disconnecting stops the posting; the account can
+still be used to sign in, and doing so connects it again.
+
+A person with a connected account gets a box under the comment field, ticked from the start: **Also
+post from @them@their.server**. With it ticked, the comment goes out as a post from their own account:
+the stars if the site asks for them, the text without formatting, and the page's address. So a comment
+on a page is also a way to tell one's followers about that page.
+
+- A comment that is held goes out when it is approved. An edit changes the post, and deleting the
+  comment deletes the post. Hiding a comment afterwards does not take its post down.
+- A reply on the page mentions the author of the top comment it sits under, and is threaded under that
+  comment's post when both are on the same server. This is also so when it answers another reply
+  there. Replies to a comment that was never posted stay on
+  the page.
+- Posting is tried three times within twenty seconds and then given up; the comment stays on the page
+  and the person is not told. A post cut short by a restart is sent within the hour after.
+- After disconnecting, posts already made stay where they are: a later edit or deletion of the comment
+  no longer reaches them.
+- A post deleted on the fediverse is not posted again; its comment stays on the page.
+- Replies made on the fediverse to such a post show under the comment, with the author's name linking
+  to their profile. They follow the site's rule for holding comments, their edits become versions, and
+  they disappear when deleted there. Only public and unlisted replies are read; pictures are not
+  copied.
+- A reply written on another server than the one the post is on is fetched from that other server
+  before it is shown, so a server cannot put words in the mouth of someone elsewhere. Replies from
+  servers that refuse such requests ("authorized fetch") are left out; one that cannot be confirmed
+  yet, because its server is away or the reply it answers has not arrived, is tried again after ten
+  minutes, an hour and then daily. Whether such a reply was deleted is also asked of its own server.
+- Replies to the posts of a blocked person are not read.
+- At most 200 replies are kept under one post and 500 a day are taken from one server. When a post is
+  deleted on the fediverse the comment stays, but its replies there are no longer followed.
+
+The widget runs inside the pages of the sites you add, and a signed-in person's session is kept in
+that page. A site's own scripts can therefore comment as the people signed in there, and with a
+connected account that includes posting from it. Add only sites whose pages you trust.
+
+Oratorium asks for two permissions: to see the profile, and to post (`profile` or `read:accounts`, and
+`write:statuses`). It never reads timelines, follows or messages. The access token stays on the server
+and is never sent to the page.
+
+A server of another make works if it answers these the way Mastodon does: `POST /api/v1/apps`,
+`/oauth/authorize` and `/oauth/token` with PKCE, `GET /api/v1/accounts/verify_credentials`, `POST`,
+`PUT` and `DELETE` on `/api/v1/statuses`, and, without signing in, `GET /api/v1/statuses/:id` and
+`GET /api/v1/statuses/:id/context`. `/api/v2/instance` and `/oauth/revoke` are used when they are
+there. Mastodon forgets an app nobody has used for a day, so every six hours Oratorium asks
+`/oauth/token` for a `client_credentials` token before using what it remembers, and introduces itself
+again when the answer is `invalid_client`; any other answer counts as still known.
+
+Oratorium is not a fediverse server itself. It reads replies by asking the server the post is on:
+every five minutes during the first day, every half hour during the first week, four times a day
+during the first month and then daily until the post is half a year old. A reply can therefore take a
+few minutes to show.
+
 ## Who can do what
 
 | Role       | Can                                                                                 |
@@ -168,16 +231,17 @@ person can still read and sign in but cannot write, edit or upload.
 
 ## Settings
 
-| Variable         | Default                 | Meaning                                                       |
-| ---------------- | ----------------------- | ------------------------------------------------------------- |
-| `PUBLIC_URL`     | `http://localhost:3000` | The server's own address.                                     |
-| `DATA_DIR`       | `/data` in the image    | Where everything is stored.                                   |
-| `PORT`           | `3000`                  | Port to listen on.                                            |
-| `SMTP_URL`       | none                    | Mail server for notices to site owners.                       |
-| `MAIL_FROM`      | `no-reply@` your host   | Sender of those notices.                                      |
-| `IMAGE_QUOTA_MB` | `100`                   | Room for pictures per person.                                 |
-| `SOURCE_URL`     | this repository         | Where the source link points.                                 |
-| `DEV_LOGIN`      | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use. |
+| Variable         | Default                 | Meaning                                                                                      |
+| ---------------- | ----------------------- | -------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`     | `http://localhost:3000` | The server's own address.                                                                    |
+| `DATA_DIR`       | `/data` in the image    | Where everything is stored.                                                                  |
+| `PORT`           | `3000`                  | Port to listen on.                                                                           |
+| `SMTP_URL`       | none                    | Mail server for notices to site owners.                                                      |
+| `MAIL_FROM`      | `no-reply@` your host   | Sender of those notices.                                                                     |
+| `IMAGE_QUOTA_MB` | `100`                   | Room for pictures per person.                                                                |
+| `SOURCE_URL`     | this repository         | Where the source link points.                                                                |
+| `DEV_LOGIN`      | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                |
+| `DEV_FEDIVERSE`  | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see Develop. |
 
 ## Develop
 
@@ -201,6 +265,13 @@ node tryouts/seed.mjs http://localhost:3000 "$(cat apps/backend/data/setup-token
 
 Then open `http://localhost:3000/demo` and `http://localhost:3000/admin/`. The test sign-in asks for a
 name; `Fredrik` is the admin the seed made and `Anna Lind` owns one site.
+
+To try the fediverse parts without a real account, `node tryouts/mastodon.mjs` starts a pretend
+Mastodon server on port 3999. Start the backend with `DEV_FEDIVERSE=http://localhost:3999` as well,
+add a provider of the kind Mastodon, and type `localhost:3999` as the server when signing in.
+`http://localhost:3999/` lists what was posted and lets you answer it.
+`node tryouts/fediverse.cjs http://localhost:3000 http://localhost:3999` walks through it in a browser.
+Both walk-throughs expect a freshly seeded data folder of their own.
 
 `pnpm check` and `pnpm test` run the type checks, the linter and the tests. Changes go to the `develop`
 branch as pull requests; `main` is what the published image is built from.

@@ -91,6 +91,15 @@ const run = async () => {
     await posted.locator('.meta .stars').getAttribute('aria-label'),
     '5 of 5 stars',
   )
+  const mine = page.locator(`[id="${await posted.getAttribute('id')}"]`)
+  const starred = () =>
+    mine.locator('.composer .rate input').evaluateAll((all) => all.findIndex((one) => one.checked) + 1)
+  await link(mine, 'Edit').click()
+  await mine.locator('.composer .rate input').nth(1).check()
+  await link(mine, 'Cancel').click()
+  await link(mine, 'Edit').click()
+  expect('an edit starts from the stored stars, not from ones picked and cancelled', await starred(), 5)
+  await link(mine, 'Cancel').click()
   expect(
     'the page shows the average of what readers see',
     await page.locator('.head .sum').innerText(),

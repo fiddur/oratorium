@@ -106,6 +106,8 @@ export interface Site {
   moderation: ModerationMode
   notify: NotifyMode
   ratings: boolean
+  post_tags: string[]
+  post_language: string | null
   owners: Owner[]
   comment_count: number
   pending_count: number
@@ -182,6 +184,7 @@ export {
   commentStatuses,
   MARKDOWN_MAX,
   moderationModes,
+  MOST_TAGS,
   lineOf,
   NAME_UNSAFE,
   notifyModes,
@@ -189,4 +192,5 @@ export {
   RESERVED_IDS,
   roles,
   SLUG_RE,
+  TAG_RE,
 } from './constants.ts'

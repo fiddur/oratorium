@@ -23,6 +23,7 @@ const shown = (status) => ({
   url: `${base}/@${status.who}/${status.id}`,
   content: `<p>${escaped(status.text).replaceAll('\n', '<br>')}</p>`,
   text: status.text,
+  language: status.language,
   created_at: status.created_at,
   edited_at: status.edited_at,
   visibility: 'public',
@@ -34,13 +35,14 @@ const shown = (status) => ({
 const under = (id) =>
   statuses.filter((status) => status.in_reply_to_id === id).flatMap((status) => [status, ...under(status.id)])
 
-const add = (who, text, in_reply_to_id, key = null) => {
+const add = (who, text, in_reply_to_id, key = null, language = null) => {
   const made = {
     id: String(statuses.length + 101),
     who,
     text,
     in_reply_to_id: in_reply_to_id ?? null,
     key,
+    language,
     created_at: new Date().toISOString(),
     edited_at: null,
   }
@@ -108,7 +110,11 @@ const post = (request, response, fields) => {
   const key = request.headers['idempotency-key'] ?? null
   const again = statuses.find((status) => key !== null && status.key === key)
 
-  return send(response, 200, shown(again ?? add(who, String(fields.status), fields.in_reply_to_id, key)))
+  return send(
+    response,
+    200,
+    shown(again ?? add(who, String(fields.status), fields.in_reply_to_id, key, fields.language ?? null)),
+  )
 }
 
 const fixed = {

@@ -1,6 +1,6 @@
 import type { ModerationMode, NotifyMode, Owner, Person, ServerInfo, Site } from '@oratorium/shared'
 
-import { moderationModes, notifyModes } from '@oratorium/shared'
+import { moderationModes, MOST_TAGS, notifyModes, TAG_RE } from '@oratorium/shared'
 import { useLocation } from 'preact-iso'
 import { useState } from 'preact/hooks'
 
@@ -67,10 +67,7 @@ const EmbedHelp = ({ kind }: { kind: Kind }) =>
       lasting ID for each post, so comments stay with a post when its address changes.
     </small>
   ) : (
-    <small>
-      Nothing to paste: in Byggvir, enter these two under Settings → Comments. That setting is planned on the
-      Byggvir side and is not there yet.
-    </small>
+    <small>Nothing to paste: enter these two in Byggvir's settings.</small>
   )
 
 const Embed = ({ public_url, site_id }: { public_url: string; site_id: string }) => {
@@ -221,6 +218,88 @@ const problemIn = (id: string, origins: string[] | undefined): string | undefine
     ? 'Give at least one address, one per line, such as https://blog.example.org.'
     : undefined)
 
+const tagsOf = (text: string): string[] => [
+  ...new Set(
+    text
+      .split(/[\s,]+/)
+      .map((tag) => tag.replace(/^#+/, ''))
+      .filter((tag) => tag !== ''),
+  ),
+]
+
+const tagProblem = (tags: string[]): string | undefined => {
+  const wrong = tags.find((tag) => !TAG_RE.test(tag))
+  if (wrong !== undefined) {
+    return `“#${wrong}” does not work as a hashtag. Use letters, digits and _, with at least one letter.`
+  }
+
+  return tags.length > MOST_TAGS ? `A site can add at most ${MOST_TAGS} hashtags.` : undefined
+}
+
+const shownTags = (tags: string[]): string => tags.map((tag) => `#${tag}`).join(' ')
+
+const LANGUAGES =
+  'ar bg ca cs cy da de el en eo es et eu fa fi fr ga gl he hi hr hu id is it ja ko lt lv nb nl nn pl pt ro ru sk sl sr sv th tr uk vi zh'.split(
+    ' ',
+  )
+
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
+
+const languagesWith = (chosen: string): { code: string; name: string }[] =>
+  [...new Set([...LANGUAGES, ...(chosen === '' ? [] : [chosen])])]
+    .map((code) => ({ code, name: languageNames.of(code) ?? code }))
+    .sort((one, other) => one.name.localeCompare(other.name))
+
+interface PostsProps {
+  tags: string
+  language: string
+  setTags: (tags: string) => void
+  setLanguage: (language: string) => void
+}
+
+const Posts = ({ tags, language, setTags, setLanguage }: PostsProps) => (
+  <div class="pair">
+    <div class="f">
+      <label for="s-tags">Hashtags on fediverse posts</label>
+      <input
+        id="s-tags"
+        class="field"
+        type="text"
+        autocomplete="off"
+        spellcheck={false}
+        placeholder="#recipe #baking"
+        aria-describedby="s-tags-help"
+        value={tags}
+        onInput={(event) => setTags(event.currentTarget.value)}
+      />
+      <small id="s-tags-help">Added when a new comment is also posted from the writer's own account.</small>
+    </div>
+    <div class="f">
+      <label for="s-language">Language of those posts</label>
+      <select
+        id="s-language"
+        class="field"
+        aria-describedby="s-language-help"
+        value={language}
+        onChange={(event) => setLanguage(event.currentTarget.value)}
+      >
+        <option value="">Each writer's own default</option>
+        {languagesWith(language).map(({ code, name }) => (
+          <option key={code} value={code}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <small id="s-language-help">Lets readers filter and translate them. Used for replies too.</small>
+    </div>
+  </div>
+)
+
+const postSettings = (site: Site | undefined): { tags: string; language: string } => ({
+  tags: shownTags(site?.post_tags ?? []),
+  language: site?.post_language ?? '',
+})
+
 const asksStars = (site: Site | undefined): boolean => site?.ratings ?? false
 
 const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
@@ -231,13 +310,15 @@ const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
   const [moderation, setModeration] = useState<ModerationMode>(site?.moderation ?? 'first')
   const [notify, setNotify] = useState<NotifyMode>(site?.notify ?? 'held')
   const [ratings, setRatings] = useState(asksStars(site))
+  const [posts, setPosts] = useState(postSettings(site))
   const [owners, setOwners] = useState<Owner[]>(site?.owners ?? [])
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>()
 
   const save = () => {
     const parsed = originsOf(origins)
-    const problem = problemIn(id, parsed)
+    const post_tags = tagsOf(posts.tags)
+    const problem = problemIn(id, parsed) ?? tagProblem(post_tags)
     if (problem !== undefined) return setFailure(problem)
 
     const body = {
@@ -247,6 +328,8 @@ const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
       moderation,
       notify,
       ratings,
+      post_tags,
+      post_language: posts.language === '' ? null : posts.language,
       owner_ids: owners.map((owner) => owner.id),
     }
     setBusy(true)
@@ -258,6 +341,7 @@ const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
     )
       .then((answer) => {
         setOrigins(answer.origins.join('\n'))
+        setPosts(postSettings(answer))
         saved(answer, site === undefined ? `${answer.name} is added. Its embed code is below.` : 'Saved.')
       })
       .catch(setFailure)
@@ -365,6 +449,12 @@ const Form = ({ api, site, public_url, saved, removed }: FormProps) => {
         </label>
         <small>Replies carry no stars. The page shows the average, counting each person once.</small>
       </fieldset>
+
+      <Posts
+        {...posts}
+        setTags={(tags) => setPosts({ ...posts, tags })}
+        setLanguage={(language) => setPosts({ ...posts, language })}
+      />
 
       <Owners api={api} owners={owners} change={setOwners} />
 

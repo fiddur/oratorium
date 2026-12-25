@@ -85,6 +85,8 @@ export const site = sqliteTable('site', {
   moderation: text('moderation', { enum: moderationModes }).notNull(),
   notify: text('notify', { enum: notifyModes }).notNull(),
   ratings: integer('ratings', { mode: 'boolean' }).notNull().default(false),
+  post_tags: text('post_tags', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  post_language: text('post_language'),
   created_at: text('created_at').notNull(),
 })
 

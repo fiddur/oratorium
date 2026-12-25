@@ -143,10 +143,11 @@ const run = async () => {
     (await posted()).find((entry) => entry.text.includes(stamp)),
   )
   expect(
-    'the post has the stars, the words and the page address',
+    'the post has the stars, the words, the page address and the hashtags',
     status.text,
-    `★★★★★\n\nBaked it twice ${stamp}\n\n${base}/demo?site=byggvir`,
+    `★★★★★\n\nBaked it twice ${stamp}\n\n${base}/demo?site=byggvir\n\n#recipe #byggvir`,
   )
+  expect('the post is in the language of the site', status.language, 'sv')
   await page.reload()
   await mine.waitFor()
   expect(

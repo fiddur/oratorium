@@ -511,6 +511,59 @@ describe('posting from the person’s own account', () => {
     expect(shown?.fediverse_url).toBe('https://social.example/@anna/s1')
   })
 
+  test('a site’s hashtags go on new comments but not replies, and its language on both', async () => {
+    const { app, admin, fedi, signIn, post, sent } = await setup({ ratings: false })
+    const anna = await signIn('anna')
+    const top = (await post(anna, 'Gott')).json<Comment>()
+    await sent(1)
+    expect(fedi.statuses[0]).toMatchObject({ status: `Gott\n\n${HOST}/post-1`, language: null })
+
+    const save = (more: Record<string, unknown>) =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/admin/sites/blog',
+        headers: admin.headers,
+        payload: {
+          id: 'blog',
+          name: 'Field notes',
+          origins: [HOST],
+          moderation: 'open',
+          notify: 'none',
+          ...more,
+        },
+      })
+    const settings = { post_tags: ['recipe', 'byggvir'], post_language: 'sv' }
+    expect((await save(settings)).json()).toMatchObject(settings)
+    expect((await save({})).json()).toMatchObject(settings)
+    for (const wrong of [
+      { post_tags: ['#recipe'] },
+      { post_tags: ['two words'] },
+      { post_tags: ['2026'] },
+      { post_tags: ['a', 'b', 'c', 'd', 'e', 'f'] },
+      { post_language: 'Swedish' },
+    ]) {
+      expect((await save(wrong)).statusCode).toBe(400)
+    }
+
+    await app.inject({
+      method: 'PUT',
+      url: `/api/comments/${top.id}`,
+      headers: anna.headers,
+      payload: { markdown: 'Gott' },
+    })
+    const tagged = `Gott\n\n${HOST}/post-1\n\n#recipe #byggvir`
+    await settled(() => expect(fedi.statuses[0]).toMatchObject({ status: tagged, language: 'sv' }))
+
+    await post(anna, 'Håller med', { parent_id: top.id })
+    await sent(2)
+    expect(fedi.statuses[1]).toMatchObject({ status: `Håller med\n\n${HOST}/post-1`, language: 'sv' })
+
+    expect((await save({ post_tags: [], post_language: null })).json()).toMatchObject({
+      post_tags: [],
+      post_language: null,
+    })
+  })
+
   test('someone without a connected account posts nothing, whatever the request says', async () => {
     const { fedi, person, post } = await setup()
     expect((await post(person('Bo'), 'Hello')).statusCode).toBe(201)
@@ -1318,10 +1371,28 @@ describe('text for and from the fediverse', () => {
       rating: null,
       page_url: 'https://blog.example.org/a-long-address',
       mention: undefined,
+      tags: ['recipe', 'byggvir'],
       max_characters: 500,
     })
     expect(long.length).toBeLessThanOrEqual(500)
-    expect(long.endsWith('…\n\nhttps://blog.example.org/a-long-address')).toBe(true)
+    expect(long.endsWith('…\n\nhttps://blog.example.org/a-long-address\n\n#recipe #byggvir')).toBe(true)
+  })
+
+  test('a site’s hashtags are not repeated when the text already has them', () => {
+    const told = (markdown: string, tags: string[]) =>
+      statusText({
+        markdown,
+        rating: null,
+        page_url: 'https://blog.example.org/x',
+        mention: undefined,
+        tags,
+        max_characters: 500,
+      })
+    expect(told('#Recipe for buns, see /x#byggvir', ['recipe', 'byggvir'])).toBe(
+      '#Recipe for buns, see /x#byggvir\n\nhttps://blog.example.org/x\n\n#byggvir',
+    )
+    expect(told('Smör #RÄKSMÖRGÅS', ['räksmörgås'])).toBe('Smör #RÄKSMÖRGÅS\n\nhttps://blog.example.org/x')
+    expect(told('# Title', [])).toBe('Title\n\nhttps://blog.example.org/x')
   })
 
   test('odd text is handled quickly, and no way of writing a bare name calls anyone', () => {

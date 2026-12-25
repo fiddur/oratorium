@@ -6,7 +6,11 @@ import { relativeTime } from './time.ts'
 
 describe('editor', () => {
   test('wraps the selection and keeps it selected', () => {
-    expect(wrap('make it bold now', 8, 12, '**', 'bold')).toEqual({ text: 'make it **bold** now', start: 10, end: 14 })
+    expect(wrap('make it bold now', 8, 12, '**', 'bold')).toEqual({
+      text: 'make it **bold** now',
+      start: 10,
+      end: 14,
+    })
   })
 
   test('puts a filler in when nothing is selected', () => {

@@ -2,7 +2,10 @@ import { z } from 'zod'
 
 import { MARKDOWN_MAX, moderationModes, notifyModes, providerKinds, roles, SLUG_RE } from './constants.ts'
 
-const slugSchema = z.string().regex(SLUG_RE)
+const slugSchema = z
+  .string()
+  .regex(SLUG_RE)
+  .refine((value) => value !== 'new')
 
 const markdownSchema = z.string().trim().min(1).max(MARKDOWN_MAX)
 

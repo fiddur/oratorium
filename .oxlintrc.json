@@ -53,5 +53,6 @@
     "typescript/no-floating-promises": 2,
     "typescript/no-non-null-assertion": 1
   },
+  "overrides": [{ "files": ["**/*.cjs"], "rules": { "typescript/no-require-imports": "off" } }],
   "ignorePatterns": ["**/generated/**", "**/dist/**", "**/node_modules/**", "**/coverage/**", "scripts/**"]
 }

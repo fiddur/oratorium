@@ -144,7 +144,8 @@ export const threadOf = (
     moderator: canModerate(deps.db, siteId, viewer),
     owners: ownerIds(deps.db, siteId),
   }
-  const own = viewer === undefined ? undefined : eq(comment.account_id, viewer.id)
+  const own =
+    viewer === undefined || viewer.blocked_at !== null ? undefined : eq(comment.account_id, viewer.id)
   const shown = entriesWhere(
     deps.db,
     and(

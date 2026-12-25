@@ -392,7 +392,7 @@ export const App = ({ api, page, t, lang, root }: Props) => {
         <Composer onDone={() => undefined} />
         <p class="by quiet">
           {t.by}{' '}
-          <a href="https://github.com/fiddur/oratorium" target="_blank" rel="noopener">
+          <a href={thread.source_url} target="_blank" rel="noopener">
             Oratorium
           </a>
         </p>

@@ -131,9 +131,10 @@ person can still read and sign in but cannot write, edit or upload.
 - Markdown and drawings are processed on a separate thread with a one-second limit, so input made to be
   slow cannot hold up the server: such a comment is shown as plain text and such a drawing is refused.
   Drawings over 300 kB, very wide tables and very deep nesting are turned away before that. Photos must
-  be JPEG, PNG, WebP, GIF or AVIF and are converted two at a time with a time limit.
-- Limits per person: 8 comments or edits a minute and 150 a day, 40 previews and 20 uploads a minute,
-  and three seconds of processing a minute. Sign-in starts are limited per visitor address, and notices
+  be JPEG, PNG, WebP, GIF or AVIF, told apart by their first bytes, at most 50 megapixels (16 for
+  AVIF); they are converted one at a time, and a long animation keeps only its first picture.
+- Limits per person: 8 comments or edits a minute and 150 a day (1 MB of text a day), 40 previews and
+  20 uploads a minute, and three seconds of processing a minute. Sign-in starts are limited per visitor address, and notices
   about held comments to 20 an hour per site.
 
 ## Settings

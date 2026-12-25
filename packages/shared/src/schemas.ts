@@ -28,7 +28,14 @@ export const commentEditSchema = z.object({ markdown: markdownSchema })
 
 export const renderInputSchema = z.object({ markdown: z.string().max(MARKDOWN_MAX) })
 
-export const profileInputSchema = z.object({ display_name: z.string().trim().min(1).max(60) })
+export const profileInputSchema = z.object({
+  display_name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/[\p{L}\p{N}]/u),
+})
 
 export const loginStartSchema = z.object({
   site_id: slugSchema.nullable().default(null),

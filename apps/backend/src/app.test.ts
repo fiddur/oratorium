@@ -696,6 +696,62 @@ describe('pictures', () => {
 
     expect(padded.statusCode).toBe(415)
     expect(zipped.statusCode).toBe(415)
+
+    const many = gzipSync(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${'<g/>'.repeat(999_000)}</svg>`),
+    )
+    const started = Date.now()
+    expect((await send(many)).statusCode).toBe(415)
+    expect(Date.now() - started).toBeLessThan(500)
+    await expect(sharp(Buffer.from(drawing)).metadata()).rejects.toThrow()
+  })
+
+  test('a long animation keeps only its first picture, and a huge AVIF is refused', async () => {
+    const { app, person } = await setup()
+    const anna = person('Anna')
+    const send = (body: Buffer) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/images',
+        headers: { ...anna.headers, 'content-type': 'image/webp' },
+        payload: body,
+      })
+    const frame = (width: number, height: number, shade = 0) =>
+      sharp({
+        create: { width, height, channels: 3, background: { r: shade * 8, g: 255 - shade * 8, b: 9 } },
+      })
+    const moving = async (frames: number, width: number, height: number) =>
+      sharp(
+        await Promise.all(
+          Array.from({ length: frames }, (_, shade) => frame(width, height, shade).png().toBuffer()),
+        ),
+        { join: { animated: true } },
+      )
+        .webp({ lossless: true })
+        .toBuffer()
+    const framesOf = async (answer: { json: <Body>() => Body }) => {
+      const stored = await app.inject({ url: answer.json<{ path: string }>().path })
+
+      return (await sharp(stored.rawPayload).metadata()).pages ?? 1
+    }
+
+    expect(await framesOf(await send(await moving(3, 40, 30)))).toBe(3)
+    expect(await framesOf(await send(await moving(30, 1000, 600)))).toBe(1)
+
+    const wide = await send(await frame(4100, 4100).avif({ quality: 30, effort: 0 }).toBuffer())
+    expect(wide.statusCode).toBe(415)
+  }, 30_000)
+
+  test('text stored in a day has a ceiling per person', async () => {
+    const clock = { at: Date.parse('2026-12-22T12:00:00Z') }
+    const { person, post } = await setup({}, { now: () => new Date((clock.at += 10_000)) })
+    const anna = person('Anna')
+    const long = 'http://a.b '.repeat(1800)
+    const answers = []
+    for (let round = 0; round < 30; round += 1) answers.push((await post(anna, `${long}${round}`)).statusCode)
+
+    expect(answers.filter((status) => status === 201).length).toBeLessThan(28)
+    expect(answers.at(-1)).toBe(429)
   })
 
   test('a picture goes when the last comment using it is deleted', async () => {

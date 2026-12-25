@@ -1,6 +1,6 @@
 import type { CommentStatus, ModerationComment, ModerationList } from '@oratorium/shared'
 
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull, min, sql } from 'drizzle-orm'
 
 import type { Deps } from '../deps.ts'
 import type { Account } from './accounts.ts'
@@ -42,20 +42,37 @@ const versionsFor = ({ db }: Pick<Deps, 'db'>, ids: string[]) => {
   >()
   if (ids.length === 0) return found
 
-  const rows = db
+  const latest = db
     .select()
     .from(commentVersion)
-    .where(inArray(commentVersion.comment_id, ids))
-    .orderBy(commentVersion.created_at, sql`rowid`)
+    .where(
+      and(
+        inArray(commentVersion.comment_id, ids),
+        sql`"comment_version".rowid = (select max(v.rowid) from comment_version v where v.comment_id = "comment_version".comment_id)`,
+      ),
+    )
     .all()
+  const counts = new Map(
+    db
+      .select({
+        comment_id: commentVersion.comment_id,
+        total: count(),
+        first: min(commentVersion.created_at),
+      })
+      .from(commentVersion)
+      .where(inArray(commentVersion.comment_id, ids))
+      .groupBy(commentVersion.comment_id)
+      .all()
+      .map((row) => [row.comment_id, row]),
+  )
 
-  for (const row of rows) {
-    const known = found.get(row.comment_id)
+  for (const row of latest) {
+    const counted = counts.get(row.comment_id)
     found.set(row.comment_id, {
       markdown: row.markdown,
       html: row.html,
-      count: (known?.count ?? 0) + 1,
-      first: known?.first ?? row.created_at,
+      count: counted?.total ?? 1,
+      first: counted?.first ?? row.created_at,
       last: row.created_at,
     })
   }

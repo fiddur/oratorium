@@ -53,6 +53,7 @@ export interface Thread {
   can_moderate: boolean
   providers: PublicProvider[]
   comments: Comment[]
+  source_url: string
 }
 
 export interface DiffPart {

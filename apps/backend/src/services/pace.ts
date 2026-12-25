@@ -21,6 +21,20 @@ export const createPace = (limit: number, windowMs = 60_000) => {
   }
 }
 
+export const createAllowance = (limit: number, windowMs: number) => {
+  const used = new Map<string, { at: number; cost: number }[]>()
+
+  return (key: string, at: number, cost: number): boolean => {
+    if (used.size > FORGET_ABOVE) used.clear()
+
+    const recent = (used.get(key) ?? []).filter((entry) => entry.at > at - windowMs)
+    const allowed = recent.reduce((sum, entry) => sum + entry.cost, 0) + cost <= limit
+    used.set(key, allowed ? [...recent, { at, cost }] : recent)
+
+    return allowed
+  }
+}
+
 export const createGate = (limit: number, maxWaiting: number) => {
   const waiting: (() => void)[] = []
   let busy = 0

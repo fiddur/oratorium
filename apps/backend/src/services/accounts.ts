@@ -82,8 +82,7 @@ export const endSession = ({ db }: Deps, token: string): void => {
     .run()
 }
 
-const nameOf = (profile: Profile): string =>
-  (profile.name?.trim() || profile.email?.split('@')[0] || 'Guest').slice(0, 60)
+const nameOf = (profile: Profile): string => (profile.name?.trim() || 'Guest').slice(0, 60)
 
 export const signInWith = ({ db, now }: Deps, providerId: string, profile: Profile): Account => {
   const at = now().toISOString()

@@ -30,7 +30,7 @@ import {
 import { avatarFile, imageFile, MAX_UPLOAD_BYTES, storeImage } from '../services/images.ts'
 import { absoluteHtml, plainHtml } from '../services/markdown.ts'
 import { notifyOwners } from '../services/notify.ts'
-import { createPace } from '../services/pace.ts'
+import { createAllowance, createPace } from '../services/pace.ts'
 import { publicProviders } from '../services/providers.ts'
 import { siteOf } from '../services/sites.ts'
 
@@ -50,6 +50,8 @@ const RENDERS_A_MINUTE = 40
 const WRITES_A_MINUTE = 8
 
 const WRITES_A_DAY = 150
+
+const BYTES_A_DAY = 1_000_000
 
 const NOTICES_AN_HOUR = 20
 
@@ -88,6 +90,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
         can_moderate: canModerate(db, row.id, viewer),
         providers: publicProviders(deps),
         comments: threadOf(deps, row.id, key, viewer),
+        source_url: config.source_url,
       }
 
       return reply.header('cache-control', 'no-store').send(thread)
@@ -111,10 +114,14 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const html = await htmlOf(viewer.id, input.markdown)
     if (html === undefined) return fail(reply, 429, 'rate')
 
+    if (!mayStore(viewer.id, now().getTime(), html.length + input.markdown.length)) {
+      return fail(reply, 429, 'rate')
+    }
+
     const made = createComment(deps, row, viewer, input, html)
     if ('error' in made) return fail(reply, STATUS[made.error], made.error)
 
-    if (made.comment.status === 'visible' || mayNotify(row.id, now().getTime())) {
+    if (mayNotify(row.id, now().getTime())) {
       void notifyOwners(deps, row, made.page_id, made.comment)
     }
 
@@ -140,6 +147,9 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
 
     const current = contextOf(db, request.params.id)
     if (current === undefined) return fail(reply, 404, 'not_found')
+    if (!mayStore(viewer.id, now().getTime(), html.length + input.markdown.length)) {
+      return fail(reply, 429, 'rate')
+    }
 
     const saved = editComment(deps, current, viewer, input.markdown, html)
     if ('error' in saved) return fail(reply, STATUS[saved.error], saved.error)
@@ -225,6 +235,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
 
   const mayNotify = createPace(NOTICES_AN_HOUR, 3_600_000)
   const mayWriteToday = createPace(WRITES_A_DAY, 86_400_000)
+  const mayStore = createAllowance(BYTES_A_DAY, 86_400_000)
 
   const mayWriteNow = (accountId: string): boolean => {
     const at = now().getTime()

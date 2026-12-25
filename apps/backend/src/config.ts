@@ -34,6 +34,11 @@ const stored = (dir: string, name: string): string => {
 const present = (value: string | undefined): string | undefined =>
   value === undefined || value.trim() === '' ? undefined : value.trim()
 
+const HOME = 'https://github.com/fiddur/oratorium'
+
+const sourceOf = (given: string | undefined): string =>
+  given !== undefined && /^https?:\/\//i.test(given) ? given : HOME
+
 export const readConfig = (env: Env): Config => {
   const data_dir = path.resolve(env.DATA_DIR ?? './data')
   const public_url = (present(env.PUBLIC_URL) ?? 'http://localhost:3000').replace(/\/+$/, '')
@@ -45,7 +50,7 @@ export const readConfig = (env: Env): Config => {
     public_url,
     origin: new URL(public_url).origin,
     setup_token: present(env.SETUP_TOKEN) ?? stored(data_dir, 'setup-token'),
-    source_url: present(env.SOURCE_URL) ?? 'https://github.com/fiddur/oratorium',
+    source_url: sourceOf(present(env.SOURCE_URL)),
     embed_dist: path.resolve(env.EMBED_DIST ?? path.join(apps, 'embed', 'dist')),
     admin_dist: path.resolve(env.ADMIN_DIST ?? path.join(apps, 'admin', 'dist')),
     dev_login: env.DEV_LOGIN === '1',

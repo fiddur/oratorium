@@ -26,6 +26,10 @@ const MAX_OPEN = 5000
 
 const STARTS_A_MINUTE = 60
 
+const TRIES_A_SIGN_IN = 8
+
+const TOO_MANY = 'Too many tries for this sign-in. Close this window and start again.'
+
 const DONE_SCRIPT = `(function () {
   var data = document.getElementById('handover').dataset
   if (window.opener) {
@@ -44,6 +48,7 @@ const challengeOf = (verifier: string): string => createHash('sha256').update(ve
 export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
   const { db, config, now } = deps
   const mayStart = createPace(STARTS_A_MINUTE)
+  const mayTry = createPace(TRIES_A_SIGN_IN, LIFETIME_MS)
 
   const show = (reply: FastifyReply, status: number, body: string): FastifyReply =>
     reply
@@ -165,6 +170,7 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
     async (request, reply) => {
       const row = pending(textOf(request.query.state))
       if (row === undefined) return show(reply, 400, failedPage('This sign-in link has run out.'))
+      if (!mayTry(row.state, now().getTime())) return show(reply, 429, failedPage(TOO_MANY))
 
       const chosen = usableProvider(deps, request.params.provider)
       if (chosen === undefined) {
@@ -193,6 +199,9 @@ export const registerAuthRoutes = (app: FastifyInstance, deps: Deps): void => {
       const row = pending(textOf(request.query.state))
       const chosen = usableProvider(deps, request.params.provider)
       const code = textOf(request.query.code)
+      if (row !== undefined && !mayTry(row.state, now().getTime())) {
+        return show(reply, 429, failedPage(TOO_MANY))
+      }
 
       if (
         row === undefined ||

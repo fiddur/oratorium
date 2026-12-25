@@ -163,6 +163,12 @@ describe('markdown that tries to be expensive', () => {
     expect(html).toContain('<td>500 g</td>')
   })
 
+  test('what links add to the markup counts towards the ceiling', () => {
+    expect(quick('http://a.b '.repeat(1800)).length).toBeLessThanOrEqual(120_000)
+    expect(quick('http://a.b '.repeat(1800))).not.toContain('<a ')
+    expect(quick('http://a.b '.repeat(20))).toContain('<a ')
+  })
+
   test('quotes stop nesting after a few levels', () => {
     const html = quick(`${'> '.repeat(9000)}deep`)
 

@@ -15,7 +15,11 @@ const MAX_SIDE = 1600
 
 const AVATAR_SIDE = 128
 
-const MAX_PIXELS = 60_000_000
+const MAX_PIXELS = 50_000_000
+
+const MAX_AVIF_PIXELS = 16_000_000
+
+const MAX_ANIMATED_PIXELS = 12_000_000
 
 const CONVERT_SECONDS = 8
 
@@ -59,37 +63,82 @@ const drawn = async (
     : { bytes: Buffer.from(clean.value, 'utf8'), content_type: SVG, width: null, height: null }
 }
 
-const RASTER = new Set(['jpeg', 'png', 'webp', 'gif', 'heif'])
+sharp.block({
+  operation: [
+    'VipsForeignLoadSvg',
+    'VipsForeignLoadPdf',
+    'VipsForeignLoadMagick',
+    'VipsForeignLoadTiff',
+    'VipsForeignLoadJp2k',
+    'VipsForeignLoadJxl',
+    'VipsForeignLoadOpenslide',
+    'VipsForeignLoadFits',
+    'VipsForeignLoadOpenexr',
+  ],
+})
 
-const oneAtATime = createGate(2, 20)
+type Kind = 'jpeg' | 'png' | 'gif' | 'webp' | 'heif'
 
-const isRaster = async (bytes: Buffer): Promise<boolean> => {
-  try {
-    return RASTER.has((await sharp(bytes).metadata()).format)
-  } catch {
-    return false
-  }
+const has = (bytes: Buffer, text: string, at = 0): boolean =>
+  bytes.subarray(at, at + text.length).toString('latin1') === text
+
+const KINDS: [Kind, (bytes: Buffer) => boolean][] = [
+  ['jpeg', (bytes) => has(bytes, '\u00ff\u00d8\u00ff')],
+  ['png', (bytes) => has(bytes, '\u0089PNG\r\n\u001a\n')],
+  ['gif', (bytes) => has(bytes, 'GIF87a') || has(bytes, 'GIF89a')],
+  ['webp', (bytes) => has(bytes, 'RIFF') && has(bytes, 'WEBP', 8)],
+  ['heif', (bytes) => has(bytes, 'ftyp', 4) && (has(bytes, 'avif', 8) || has(bytes, 'avis', 8))],
+]
+
+const kindOf = (bytes: Buffer): Kind | undefined => KINDS.find(([, matches]) => matches(bytes))?.[0]
+
+const oneAtATime = createGate(1, 20)
+
+const converting = new Set<string>()
+
+interface Plan {
+  animated: boolean
 }
 
-const pictured = async (bytes: Buffer): Promise<Made | 'rate' | undefined> => {
-  if (!(await isRaster(bytes))) return undefined
+const planFor = async (bytes: Buffer): Promise<Plan | undefined> => {
+  const kind = kindOf(bytes)
+  if (kind === undefined) return undefined
 
+  const seen = await sharp(bytes, { limitInputPixels: MAX_PIXELS }).metadata()
+  const frames = seen.pages ?? 1
+  const pixels = seen.width * seen.height
+  if (seen.format !== kind || pixels > (kind === 'heif' ? MAX_AVIF_PIXELS : MAX_PIXELS)) return undefined
+
+  return { animated: frames > 1 && pixels * frames <= MAX_ANIMATED_PIXELS }
+}
+
+const converted = async (bytes: Buffer): Promise<Made | undefined> => {
+  const plan = await planFor(bytes)
+  if (plan === undefined) return undefined
+
+  const { data, info } = await sharp(bytes, {
+    animated: plan.animated,
+    failOn: 'error',
+    limitInputPixels: MAX_PIXELS,
+  })
+    .rotate()
+    .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 82 })
+    .timeout({ seconds: CONVERT_SECONDS })
+    .toBuffer({ resolveWithObject: true })
+
+  return { bytes: data, content_type: WEBP, width: info.width, height: info.pageHeight ?? info.height }
+}
+
+const pictured = async (accountId: string, bytes: Buffer): Promise<Made | 'rate' | undefined> => {
+  if (kindOf(bytes) === undefined) return undefined
+  if (converting.has(accountId)) return 'rate'
+
+  converting.add(accountId)
   try {
-    const made = await oneAtATime(() =>
-      sharp(bytes, { animated: true, failOn: 'error', limitInputPixels: MAX_PIXELS })
-        .rotate()
-        .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 82 })
-        .timeout({ seconds: CONVERT_SECONDS })
-        .toBuffer({ resolveWithObject: true }),
-    )
-    if (made === undefined) return 'rate'
-
-    const { data, info } = made
-
-    return { bytes: data, content_type: WEBP, width: info.width, height: info.pageHeight ?? info.height }
-  } catch {
-    return undefined
+    return (await oneAtATime(() => converted(bytes).catch(() => undefined))) ?? undefined
+  } finally {
+    converting.delete(accountId)
   }
 }
 
@@ -103,7 +152,7 @@ export const storeImage = async (
 ): Promise<Stored> => {
   const made = looksLikeSvg(bytes, contentType)
     ? await drawn(sandbox, accountId, bytes)
-    : await pictured(bytes)
+    : await pictured(accountId, bytes)
   if (made === 'rate') return { error: 'rate' }
   if (made === undefined) return { error: 'unsupported' }
 
@@ -184,17 +233,19 @@ export const storeAvatar = async (deps: Deps, accountId: string, url: string): P
   try {
     const bytes = await fetchPicture(deps, url, 3)
 
-    if (bytes === undefined || !(await isRaster(bytes))) return
+    if (bytes === undefined || kindOf(bytes) === undefined) return
 
     mkdirSync(avatarDir(deps.config), { recursive: true })
-    const stored = await oneAtATime(() =>
-      sharp(bytes, { failOn: 'error', limitInputPixels: MAX_PIXELS })
+    const stored = await oneAtATime(async () => {
+      if ((await planFor(bytes)) === undefined) return undefined
+
+      return sharp(bytes, { failOn: 'error', limitInputPixels: MAX_PIXELS })
         .rotate()
         .resize({ width: AVATAR_SIDE, height: AVATAR_SIDE, fit: 'cover' })
         .webp({ quality: 80 })
         .timeout({ seconds: CONVERT_SECONDS })
-        .toFile(avatarFile(deps.config, accountId)),
-    )
+        .toFile(avatarFile(deps.config, accountId))
+    })
     if (stored === undefined) return
 
     deps.db

@@ -106,14 +106,17 @@ const light = (html: string): boolean => {
 
 export const renderMarkdown = (markdown: string): string => {
   const drafted = draft(markdown)
+  if (drafted === undefined || !light(drafted)) return plainHtml(markdown)
 
-  return purifier
-    .sanitize(drafted !== undefined && light(drafted) ? drafted : plainHtml(markdown), {
+  const cleaned = purifier
+    .sanitize(drafted, {
       ALLOWED_TAGS: TAGS,
       ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'start', 'align'],
       ALLOW_DATA_ATTR: false,
     })
     .trim()
+
+  return cleaned.length > MAX_HTML ? plainHtml(markdown) : cleaned
 }
 
 export const absoluteHtml = (html: string, publicUrl: string): string =>

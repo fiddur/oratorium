@@ -34,7 +34,8 @@ export const profileInputSchema = z.object({
     .trim()
     .min(1)
     .max(60)
-    .regex(/[\p{L}\p{N}]/u),
+    .regex(/[\p{L}\p{N}]/u)
+    .regex(/^[^\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/u),
 })
 
 export const loginStartSchema = z.object({

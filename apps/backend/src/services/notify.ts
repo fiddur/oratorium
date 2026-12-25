@@ -53,11 +53,12 @@ export const notifyOwners = async (
   row: SiteRow,
   pageId: string,
   made: Comment,
+  allowed: () => boolean,
 ): Promise<void> => {
   if (deps.send_mail === undefined || !wanted(row, made)) return
 
   const to = recipients(deps, row.id, made.author?.id)
-  if (to.length === 0) return
+  if (to.length === 0 || !allowed()) return
 
   try {
     await deps.send_mail({ to, ...mailFor(deps, row, pageId, made) })

@@ -121,9 +121,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     const made = createComment(deps, row, viewer, input, html)
     if ('error' in made) return fail(reply, STATUS[made.error], made.error)
 
-    if (mayNotify(row.id, now().getTime())) {
-      void notifyOwners(deps, row, made.page_id, made.comment)
-    }
+    void notifyOwners(deps, row, made.page_id, made.comment, () => mayNotify(row.id, now().getTime()))
 
     return reply.code(201).send(made.comment)
   })
@@ -153,12 +151,10 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
 
     const saved = editComment(deps, current, viewer, input.markdown, html)
     if ('error' in saved) return fail(reply, STATUS[saved.error], saved.error)
-    if (
-      saved.status === 'pending' &&
-      current.comment.status === 'visible' &&
-      mayNotify(current.site.id, now().getTime())
-    ) {
-      void notifyOwners(deps, current.site, current.page.id, saved)
+    if (saved.status === 'pending' && current.comment.status === 'visible') {
+      void notifyOwners(deps, current.site, current.page.id, saved, () =>
+        mayNotify(current.site.id, now().getTime()),
+      )
     }
 
     return reply.send(saved)

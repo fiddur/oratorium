@@ -1,8 +1,8 @@
 import { and, eq, inArray, sql, sum } from 'drizzle-orm'
+import { fork } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import sharp from 'sharp'
 
 import type { Config } from '../config.ts'
 import type { Deps } from '../deps.ts'
@@ -10,18 +10,9 @@ import type { Deps } from '../deps.ts'
 import { account, image } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
 import { createGate } from './pace.ts'
+import { kindOf } from './picture-bytes.ts'
 
-const MAX_SIDE = 1600
-
-const AVATAR_SIDE = 128
-
-const MAX_PIXELS = 50_000_000
-
-const MAX_AVIF_PIXELS = 16_000_000
-
-const MAX_ANIMATED_PIXELS = 12_000_000
-
-const CONVERT_SECONDS = 8
+const CONVERT_MS = 15_000
 
 const SVG = 'image/svg+xml'
 
@@ -63,80 +54,60 @@ const drawn = async (
     : { bytes: Buffer.from(clean.value, 'utf8'), content_type: SVG, width: null, height: null }
 }
 
-sharp.block({
-  operation: [
-    'VipsForeignLoadSvg',
-    'VipsForeignLoadPdf',
-    'VipsForeignLoadMagick',
-    'VipsForeignLoadTiff',
-    'VipsForeignLoadJp2k',
-    'VipsForeignLoadJxl',
-    'VipsForeignLoadOpenslide',
-    'VipsForeignLoadFits',
-    'VipsForeignLoadOpenexr',
-  ],
-})
-
-type Kind = 'jpeg' | 'png' | 'gif' | 'webp' | 'heif'
-
-const has = (bytes: Buffer, text: string, at = 0): boolean =>
-  bytes.subarray(at, at + text.length).toString('latin1') === text
-
-const KINDS: [Kind, (bytes: Buffer) => boolean][] = [
-  ['jpeg', (bytes) => has(bytes, '\u00ff\u00d8\u00ff')],
-  ['png', (bytes) => has(bytes, '\u0089PNG\r\n\u001a\n')],
-  ['gif', (bytes) => has(bytes, 'GIF87a') || has(bytes, 'GIF89a')],
-  ['webp', (bytes) => has(bytes, 'RIFF') && has(bytes, 'WEBP', 8)],
-  ['heif', (bytes) => has(bytes, 'ftyp', 4) && (has(bytes, 'avif', 8) || has(bytes, 'avis', 8))],
-]
-
-const kindOf = (bytes: Buffer): Kind | undefined => KINDS.find(([, matches]) => matches(bytes))?.[0]
+const CHILD = new URL('./picture-child.ts', import.meta.url)
 
 const oneAtATime = createGate(1, 20)
 
 const converting = new Set<string>()
 
-interface Plan {
-  animated: boolean
+interface Converted {
+  bytes: Buffer
+  width: number
+  height: number
 }
 
-const planFor = async (bytes: Buffer): Promise<Plan | undefined> => {
-  const kind = kindOf(bytes)
-  if (kind === undefined) return undefined
+const convertedOf = (message: unknown): Converted | undefined => {
+  if (typeof message !== 'object' || message === null) return undefined
+  if (!('bytes' in message) || !('width' in message) || !('height' in message)) return undefined
+  if (!Buffer.isBuffer(message.bytes)) return undefined
 
-  const seen = await sharp(bytes, { limitInputPixels: MAX_PIXELS }).metadata()
-  const frames = seen.pages ?? 1
-  const pixels = seen.width * seen.height
-  if (seen.format !== kind || pixels > (kind === 'heif' ? MAX_AVIF_PIXELS : MAX_PIXELS)) return undefined
-
-  return { animated: frames > 1 && pixels * frames <= MAX_ANIMATED_PIXELS }
+  return typeof message.width === 'number' && typeof message.height === 'number'
+    ? { bytes: message.bytes, width: message.width, height: message.height }
+    : undefined
 }
 
-const converted = async (bytes: Buffer): Promise<Made | undefined> => {
-  const plan = await planFor(bytes)
-  if (plan === undefined) return undefined
+const inChild = (bytes: Buffer, avatar: boolean): Promise<Converted | undefined> =>
+  new Promise((resolve) => {
+    const child = fork(CHILD, {
+      serialization: 'advanced',
+      execArgv: ['--max-old-space-size=256'],
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    })
+    const timer = setTimeout(() => child.kill('SIGKILL'), CONVERT_MS)
+    const made: { answer?: Converted | undefined } = {}
 
-  const { data, info } = await sharp(bytes, {
-    animated: plan.animated,
-    failOn: 'error',
-    limitInputPixels: MAX_PIXELS,
+    child.on('message', (message: unknown) => {
+      made.answer = convertedOf(message)
+    })
+    child.on('error', () => child.kill('SIGKILL'))
+    child.on('exit', () => {
+      clearTimeout(timer)
+      resolve(made.answer)
+    })
+    child.send({ bytes, avatar }, () => undefined)
   })
-    .rotate()
-    .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 82 })
-    .timeout({ seconds: CONVERT_SECONDS })
-    .toBuffer({ resolveWithObject: true })
-
-  return { bytes: data, content_type: WEBP, width: info.width, height: info.pageHeight ?? info.height }
-}
 
 const pictured = async (accountId: string, bytes: Buffer): Promise<Made | 'rate' | undefined> => {
-  if (kindOf(bytes) === undefined) return undefined
   if (converting.has(accountId)) return 'rate'
 
   converting.add(accountId)
   try {
-    return (await oneAtATime(() => converted(bytes).catch(() => undefined))) ?? undefined
+    const made = await oneAtATime(() => inChild(bytes, false))
+    if (made === 'full') return 'rate'
+
+    return made === undefined
+      ? undefined
+      : { bytes: made.bytes, content_type: WEBP, width: made.width, height: made.height }
   } finally {
     converting.delete(accountId)
   }
@@ -150,9 +121,11 @@ export const storeImage = async (
   bytes: Buffer,
   contentType: string,
 ): Promise<Stored> => {
-  const made = looksLikeSvg(bytes, contentType)
-    ? await drawn(sandbox, accountId, bytes)
-    : await pictured(accountId, bytes)
+  const made = await (kindOf(bytes) === undefined
+    ? looksLikeSvg(bytes, contentType)
+      ? drawn(sandbox, accountId, bytes)
+      : undefined
+    : pictured(accountId, bytes))
   if (made === 'rate') return { error: 'rate' }
   if (made === undefined) return { error: 'unsupported' }
 
@@ -236,17 +209,10 @@ export const storeAvatar = async (deps: Deps, accountId: string, url: string): P
     if (bytes === undefined || kindOf(bytes) === undefined) return
 
     mkdirSync(avatarDir(deps.config), { recursive: true })
-    const stored = await oneAtATime(async () => {
-      if ((await planFor(bytes)) === undefined) return undefined
+    const made = await oneAtATime(() => inChild(bytes, true))
+    if (made === 'full' || made === undefined) return
 
-      return sharp(bytes, { failOn: 'error', limitInputPixels: MAX_PIXELS })
-        .rotate()
-        .resize({ width: AVATAR_SIDE, height: AVATAR_SIDE, fit: 'cover' })
-        .webp({ quality: 80 })
-        .timeout({ seconds: CONVERT_SECONDS })
-        .toFile(avatarFile(deps.config, accountId))
-    })
-    if (stored === undefined) return
+    await writeFile(avatarFile(deps.config, accountId), made.bytes)
 
     deps.db
       .update(account)

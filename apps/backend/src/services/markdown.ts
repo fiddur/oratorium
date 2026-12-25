@@ -86,7 +86,13 @@ const marked = new Marked({
   },
 })
 
-export const plainHtml = (markdown: string): string => `<p>${escape(markdown).replaceAll('\n', '<br>')}</p>`
+const plainOf = (markdown: string): string => `<p>${escape(markdown).replaceAll('\n', '<br>')}</p>`
+
+export const plainHtml = (markdown: string): string => {
+  const whole = plainOf(markdown)
+
+  return whole.length > MAX_HTML ? plainOf(`${markdown.slice(0, MAX_HTML / 8)}…`) : whole
+}
 
 const draft = (markdown: string): string | undefined => {
   try {

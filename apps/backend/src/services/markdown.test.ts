@@ -169,6 +169,11 @@ describe('markdown that tries to be expensive', () => {
     expect(quick('http://a.b '.repeat(20))).toContain('<a ')
   })
 
+  test('text that grows when escaped is cut to fit', () => {
+    expect(quick('"'.repeat(20_000)).length).toBeLessThanOrEqual(80_000)
+    expect(quick('&'.repeat(20_000)).length).toBeLessThanOrEqual(80_000)
+  })
+
   test('quotes stop nesting after a few levels', () => {
     const html = quick(`${'> '.repeat(9000)}deep`)
 

@@ -9,13 +9,14 @@ import type {
   VersionInfo,
 } from '@oratorium/shared'
 
-import { gzipSync } from 'node:zlib'
+import { deflateSync, gzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { describe, expect, test } from 'vitest'
 
 import type { Deps } from './deps.ts'
 
 import { renderMarkdown } from './services/markdown.ts'
+import { leanPng } from './services/picture-bytes.ts'
 import { HOST, testApp } from './testing/harness.ts'
 
 const OWN = 'https://comments.example.org'
@@ -703,8 +704,51 @@ describe('pictures', () => {
     const started = Date.now()
     expect((await send(many)).statusCode).toBe(415)
     expect(Date.now() - started).toBeLessThan(500)
-    await expect(sharp(Buffer.from(drawing)).metadata()).rejects.toThrow()
   })
+
+  test('a photo loses its text notes before it is opened, and keeps working', async () => {
+    const { app, person } = await setup()
+    const anna = person('Anna')
+    const chunk = (type: string, data: Buffer) => {
+      const head = Buffer.alloc(8)
+      head.writeUInt32BE(data.length)
+      head.write(type, 4, 'latin1')
+
+      return Buffer.concat([head, data, Buffer.alloc(4)])
+    }
+    const plain = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'teal' } })
+      .png()
+      .toBuffer()
+    const notes = Array.from({ length: 40 }, () =>
+      chunk('zTXt', Buffer.concat([Buffer.from('Comment\0\0'), deflateSync(Buffer.alloc(8_000_000, 97))])),
+    )
+    const heavy = Buffer.concat([plain.subarray(0, 33), ...notes, plain.subarray(33)])
+
+    const lean = leanPng(heavy)
+    expect(lean?.length).toBeLessThanOrEqual(plain.length)
+    expect(lean?.includes('zTXt')).toBe(false)
+    expect(leanPng(heavy.subarray(0, heavy.length - 20))).toBeUndefined()
+
+    const answer = await app.inject({
+      method: 'POST',
+      url: '/api/images',
+      headers: { ...anna.headers, 'content-type': 'image/png' },
+      payload: heavy,
+    })
+    expect(answer.statusCode).toBe(201)
+
+    const xmp = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'teal' } })
+      .withXmp('<x:xmpmeta xmlns:x="adobe:ns:meta/"><svg >drawn</svg></x:xmpmeta>')
+      .jpeg()
+      .toBuffer()
+    const tagged = await app.inject({
+      method: 'POST',
+      url: '/api/images',
+      headers: { ...anna.headers, 'content-type': 'image/jpeg' },
+      payload: xmp,
+    })
+    expect(tagged.statusCode).toBe(201)
+  }, 30_000)
 
   test('a long animation keeps only its first picture, and a huge AVIF is refused', async () => {
     const { app, person } = await setup()

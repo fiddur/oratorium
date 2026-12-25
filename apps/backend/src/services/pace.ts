@@ -55,8 +55,8 @@ export const createGate = (limit: number, maxWaiting: number) => {
     else next()
   }
 
-  return async <Result>(work: () => Promise<Result>): Promise<Result | undefined> => {
-    if (waiting.length >= maxWaiting) return undefined
+  return async <Result>(work: () => Promise<Result>): Promise<Result | 'full'> => {
+    if (waiting.length >= maxWaiting) return 'full'
 
     await enter()
     try {

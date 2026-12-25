@@ -134,8 +134,8 @@ person can still read and sign in but cannot write, edit or upload.
   be JPEG, PNG, WebP, GIF or AVIF, told apart by their first bytes, at most 50 megapixels (16 for
   AVIF); they are converted one at a time, and a long animation keeps only its first picture.
 - Limits per person: 8 comments or edits a minute and 150 a day (1 MB of text a day), 40 previews and
-  20 uploads a minute, and three seconds of processing a minute. Sign-in starts are limited per visitor address, and notices
-  about held comments to 20 an hour per site.
+  20 uploads a minute, and three seconds of processing a minute. Sign-in starts are limited per
+  visitor address, and notices to owners to 20 an hour per site.
 
 ## Settings
 

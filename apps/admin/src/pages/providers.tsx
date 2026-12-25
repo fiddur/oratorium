@@ -425,7 +425,7 @@ const Ending = ({ api, provider, tell, removed, busy }: EndProps & { busy: boole
       </div>
       <Remove
         what="provider"
-        warning={`Remove ${provider.label}? The people who used it keep their comments, but they can no longer sign in. If you sign in through it yourself, add another way in first.`}
+        warning={`Remove ${provider.label}? The people who used it keep their comments, but they can no longer sign in. If you sign in through it yourself, first sign in through another provider and make that account an admin under People, or nobody can manage this server.`}
         remove={() =>
           api
             .remove(`/api/admin/providers/${encodeURIComponent(provider.id)}`)

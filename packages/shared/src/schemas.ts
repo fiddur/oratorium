@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import {
+  lineOf,
   MARKDOWN_MAX,
   moderationModes,
   NAME_UNSAFE,
@@ -33,11 +34,7 @@ const markdownSchema = z
   .transform((value) => edges(tidy(value)))
   .pipe(z.string().min(1))
 
-const lineSchema = (max: number) =>
-  z
-    .string()
-    .max(max)
-    .transform((value) => value.replaceAll(/\p{Cc}/gu, ' ').trim())
+const lineSchema = (max: number) => z.string().max(max).transform(lineOf)
 
 const originSchema = z
   .url({ protocol: /^https?$/ })

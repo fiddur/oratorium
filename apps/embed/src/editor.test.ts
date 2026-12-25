@@ -55,6 +55,7 @@ describe('language of the page', () => {
   test('a tag the browser does not accept falls back instead of breaking the list', () => {
     expect(localeOf('sv')).toBe('sv')
     expect(localeOf('sv_SE')).toBe('sv-SE')
+    expect(localeOf(' sv ')).toBe('sv')
     expect(localeOf('en-')).toBe('en')
     expect(localeOf('x')).toBe('en')
     expect(localeOf('')).toBe('en')

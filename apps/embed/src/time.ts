@@ -23,7 +23,7 @@ export const fullTime = (iso: string, lang: string): string =>
 
 export const localeOf = (wanted: string): string => {
   try {
-    return Intl.getCanonicalLocales(wanted.replaceAll('_', '-'))[0] ?? 'en'
+    return Intl.getCanonicalLocales(wanted.trim().replaceAll('_', '-'))[0] ?? 'en'
   } catch {
     return 'en'
   }

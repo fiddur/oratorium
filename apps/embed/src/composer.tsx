@@ -312,14 +312,12 @@ const useUploads = ({ latest, change, cursor, onProblem }: Uploads) => {
 
   const add = (files: File[]): void => {
     onProblem(undefined)
-    files.toReversed().forEach((file) => {
-      const mark = `![${t.uploading(file.name || 'picture')}]()`
-      change(insert(latest.current, cursor(), mark).text)
-      setSending((count) => count + 1)
-    })
-    files.forEach((file) => {
-      const mark = `![${t.uploading(file.name || 'picture')}]()`
-      line.current = line.current.then(() => send(file, mark))
+    const at = cursor()
+    const marks = files.map((file) => `![${t.uploading(file.name || 'picture')}]()`)
+    marks.toReversed().forEach((mark) => change(insert(latest.current, at, mark).text))
+    setSending((count) => count + files.length)
+    files.forEach((file, index) => {
+      line.current = line.current.then(() => send(file, marks[index] ?? ''))
     })
   }
 

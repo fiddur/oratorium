@@ -14,6 +14,8 @@ import { kindOf } from './picture-bytes.ts'
 
 const CONVERT_MS = 15_000
 
+const MAX_RELEASED = 40
+
 const SVG = 'image/svg+xml'
 
 const WEBP = 'image/webp'
@@ -238,7 +240,7 @@ export const releaseImages = (
   accountId: string,
   markdown: string[],
 ): void => {
-  const ids = mentioned(markdown)
+  const ids = mentioned(markdown).slice(0, MAX_RELEASED)
   if (ids.length === 0) return
 
   const unused = db

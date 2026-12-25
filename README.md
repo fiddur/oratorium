@@ -42,9 +42,18 @@ echo 'PUBLIC_URL=https://comments.example.org' > .env
 docker compose up -d
 ```
 
-The proxy should pass the visitor's address on in `X-Forwarded-For`, as nginx, Caddy and Traefik do when
-set up as a reverse proxy. Oratorium trusts one proxy in front of it and uses that address to limit how
-often one visitor can start a sign-in.
+The proxy has to do two things besides HTTPS. It must pass the visitor's address on in
+`X-Forwarded-For`, replacing whatever the visitor sent: Oratorium trusts one proxy in front of it and
+uses that address to limit how often one visitor can start a sign-in. And it must let through request
+bodies of 12 MB, or pictures cannot be uploaded. Caddy and Traefik do both as they come. In nginx it is
+two lines next to `proxy_pass`:
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+client_max_body_size 12m;
+```
+
+The image is built for amd64.
 
 ```bash
 docker compose logs oratorium | grep 'No admin yet'

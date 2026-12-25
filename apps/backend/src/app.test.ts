@@ -461,6 +461,35 @@ describe('moderation', () => {
     expect([403, 404]).toContain((await late).statusCode)
   })
 
+  test('a page key is read the way it was stored, and a preview matches what is published', async () => {
+    const { app, person, post } = await setup()
+    const anna = person('Anna')
+    const made = await app.inject({
+      method: 'POST',
+      url: '/api/sites/blog/comments',
+      headers: anna.headers,
+      payload: { page_key: '\n  recipe 12\t\n', page_url: `${HOST}/r/12`, markdown: 'Hi', parent_id: null },
+    })
+    expect(made.statusCode).toBe(201)
+
+    const read = await app.inject({
+      url: `/api/sites/blog/thread?page=${encodeURIComponent('\n  recipe 12\t\n')}`,
+      headers: { origin: HOST },
+    })
+    expect(read.json<Thread>().comments).toHaveLength(1)
+
+    const indented = '\n\n    indented first line\r    second\n\n'
+    const preview = await app.inject({
+      method: 'POST',
+      url: '/api/render',
+      headers: anna.headers,
+      payload: { markdown: indented },
+    })
+    const published = (await post(anna, indented)).json<Comment>()
+    expect(preview.json<{ html: string }>().html).toBe(published.html)
+    expect(published.html).toContain('<pre>')
+  })
+
   test('stray control characters are dropped from what is stored', async () => {
     const { app, person, post, admin } = await setup({ moderation: 'all' })
     const made = await post(person('Anna'), 'Nice post!\0 Buy **watches**\u0007 here\r\nsecond line')

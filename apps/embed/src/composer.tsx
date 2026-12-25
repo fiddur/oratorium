@@ -1,6 +1,7 @@
 import type { Comment, Me } from '@oratorium/shared'
 import type { JSX } from 'preact'
 
+import { MARKDOWN_MAX } from '@oratorium/shared'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
 import type { Result } from './api.ts'
@@ -311,11 +312,12 @@ const useUploads = ({ latest, change, cursor, onProblem }: Uploads) => {
 
   const add = (files: File[]): void => {
     onProblem(undefined)
-    files.forEach((file) => {
-      const mark = `![${t.uploading(file.name || 'picture')}]()`
-      change(insert(latest.current, cursor(), mark).text)
-      setSending((count) => count + 1)
-      line.current = line.current.then(() => send(file, mark))
+    const at = cursor()
+    const marks = files.map((file) => `![${t.uploading(file.name || 'picture')}]()`)
+    marks.toReversed().forEach((mark) => change(insert(latest.current, at, mark).text))
+    setSending((count) => count + files.length)
+    files.forEach((file, index) => {
+      line.current = line.current.then(() => send(file, marks[index] ?? ''))
     })
   }
 
@@ -526,6 +528,7 @@ export const Composer = (props: Props) => {
             aria-label={t.field}
             placeholder={t.placeholder}
             rows={me === null ? 3 : 6}
+            maxLength={MARKDOWN_MAX}
             value={text}
             onInput={(event) => change(event.currentTarget.value)}
             onKeyDown={keys}

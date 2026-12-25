@@ -52,13 +52,16 @@ export const publicProviders = (deps: Needs): PublicProvider[] =>
 
 export type ProviderError = 'taken' | 'secret' | 'dev_off' | 'missing'
 
+const lacksSecret = (input: ProviderInput): boolean =>
+  input.kind !== 'dev' && input.kind !== 'mastodon' && (input.client_secret ?? '') === ''
+
 export const createProvider = (
   deps: Needs & Pick<Deps, 'now'>,
   input: ProviderInput,
 ): Provider | { error: ProviderError } => {
   const { db } = deps
   if (input.kind === 'dev' && !deps.config.dev_login) return { error: 'dev_off' }
-  if (input.kind !== 'dev' && (input.client_secret ?? '') === '') return { error: 'secret' }
+  if (lacksSecret(input)) return { error: 'secret' }
 
   const last =
     db

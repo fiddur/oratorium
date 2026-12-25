@@ -71,6 +71,8 @@ export const login = sqliteTable('login', {
   site_id: text('site_id'),
   setup: integer('setup', { mode: 'boolean' }).notNull(),
   return_url: text('return_url'),
+  server: text('server'),
+  connect_account_id: text('connect_account_id'),
   account_id: text('account_id'),
   code_hash: text('code_hash'),
   created_at: text('created_at').notNull(),
@@ -132,6 +134,7 @@ export const comment = sqliteTable(
       .notNull()
       .default('local'),
     status: text('status', { enum: commentStatuses }).notNull(),
+    share: integer('share', { mode: 'boolean' }).notNull().default(false),
     removed_at: text('removed_at'),
     created_at: text('created_at').notNull(),
   },
@@ -172,4 +175,56 @@ export const image = sqliteTable(
     created_at: text('created_at').notNull(),
   },
   (table) => [index('image_account_idx').on(table.account_id)],
+)
+
+export const fediApp = sqliteTable(
+  'fedi_app',
+  {
+    host: text('host').notNull(),
+    redirect_uri: text('redirect_uri').notNull(),
+    domain: text('domain').notNull(),
+    client_id: text('client_id').notNull(),
+    client_secret: text('client_secret').notNull(),
+    scopes: text('scopes').notNull(),
+    max_characters: integer('max_characters').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.host, table.redirect_uri] })],
+)
+
+export const fediLink = sqliteTable('fedi_link', {
+  account_id: text('account_id')
+    .primaryKey()
+    .references(() => account.id, { onDelete: 'cascade' }),
+  host: text('host').notNull(),
+  handle: text('handle').notNull(),
+  profile_url: text('profile_url').notNull(),
+  access_token: text('access_token').notNull(),
+  max_characters: integer('max_characters').notNull(),
+  created_at: text('created_at').notNull(),
+})
+
+export const fediStatus = sqliteTable(
+  'fedi_status',
+  {
+    comment_id: text('comment_id')
+      .primaryKey()
+      .references(() => comment.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['posted', 'imported'] }).notNull(),
+    host: text('host').notNull(),
+    status_id: text('status_id').notNull(),
+    uri: text('uri').notNull(),
+    url: text('url').notNull(),
+    handle: text('handle').notNull(),
+    body: text('body').notNull(),
+    root_comment_id: text('root_comment_id'),
+    edited_at: text('edited_at'),
+    next_check_at: text('next_check_at'),
+    failures: integer('failures').notNull().default(0),
+    created_at: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('fedi_status_uri_idx').on(table.uri),
+    index('fedi_status_check_idx').on(table.next_check_at),
+  ],
 )

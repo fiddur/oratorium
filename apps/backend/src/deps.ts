@@ -17,4 +17,5 @@ export interface Deps {
   sandbox: Sandbox
   send_mail: ((mail: Mail) => Promise<void>) | undefined
   warn: (message: string) => void
+  wait: (ms: number) => Promise<void>
 }

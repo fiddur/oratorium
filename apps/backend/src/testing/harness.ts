@@ -43,6 +43,7 @@ export const testDeps = (overrides: Partial<Deps> = {}, env: Record<string, stri
       return Promise.resolve()
     },
     warn: () => undefined,
+    wait: () => Promise.resolve(),
     ...overrides,
   }
 

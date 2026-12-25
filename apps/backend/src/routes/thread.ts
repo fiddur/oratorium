@@ -28,6 +28,7 @@ import {
   versionOf,
   versionsOf,
 } from '../services/comments.ts'
+import { dropLink, sharedOf, syncShare, unshare } from '../services/fediverse.ts'
 import { avatarFile, imageFile, MAX_UPLOAD_BYTES, storeImage } from '../services/images.ts'
 import { absoluteHtml, plainHtml } from '../services/markdown.ts'
 import { notifyOwners } from '../services/notify.ts'
@@ -94,7 +95,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
       const thread: Thread = {
         site: { id: row.id, name: row.name },
         ratings: row.ratings,
-        me: viewer === undefined ? null : toMe(config, viewer),
+        me: viewer === undefined ? null : toMe(deps, viewer),
         can_moderate: canModerate(db, row.id, viewer),
         providers: publicProviders(deps),
         ...threadOf(deps, row, key, viewer),
@@ -130,6 +131,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     if ('error' in made) return fail(reply, STATUS[made.error], made.error)
 
     void notifyOwners(deps, row, made.page_id, made.comment, () => mayNotify(row.id, now().getTime()))
+    void syncShare(deps, made.comment.id)
 
     return reply.code(201).send(made.comment)
   })
@@ -165,6 +167,8 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
       )
     }
 
+    void syncShare(deps, saved.id)
+
     return reply.send(saved)
   })
 
@@ -176,9 +180,13 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     if (context === undefined) return fail(reply, 404, 'not_found')
     if (!originOk(request, deps, context.site)) return fail(reply, 403, 'origin')
 
+    const shared = sharedOf(db, context.comment.id, viewer.id)
     const failed = removeComment(deps, context, viewer)
+    if (failed !== undefined) return fail(reply, STATUS[failed.error], failed.error)
 
-    return failed === undefined ? reply.code(204).send() : fail(reply, STATUS[failed.error], failed.error)
+    void unshare(deps, shared)
+
+    return reply.code(204).send()
   })
 
   app.get<{ Params: { id: string } }>('/api/comments/:id/versions', (request, reply) => {
@@ -218,6 +226,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     if (input === undefined) return fail(reply, 400, 'invalid')
 
     setStatus(deps, context.comment.id, input.status)
+    if (input.status === 'visible') void syncShare(deps, context.comment.id)
 
     return reply.send({ id: context.comment.id, status: input.status })
   })
@@ -329,7 +338,17 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps): void => 
     rename(deps, viewer.id, input.display_name)
     const saved = accountOf(db, viewer.id)
 
-    return saved === undefined ? fail(reply, 404, 'not_found') : reply.send(toMe(config, saved))
+    return saved === undefined ? fail(reply, 404, 'not_found') : reply.send(toMe(deps, saved))
+  })
+
+  app.delete('/api/me/fediverse', async (request, reply) => {
+    const viewer = viewerOf(request, deps)
+    if (viewer === undefined) return fail(reply, 401, 'sign_in')
+
+    await dropLink(deps, viewer.id)
+    const saved = accountOf(db, viewer.id)
+
+    return saved === undefined ? fail(reply, 404, 'not_found') : reply.send(toMe(deps, saved))
   })
 
   app.post('/api/logout', (request, reply) => {

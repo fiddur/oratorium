@@ -1,4 +1,4 @@
-import type { Comment, CommentStatus, Session, Thread } from '@oratorium/shared'
+import type { Author, Comment, CommentStatus, Session, Thread } from '@oratorium/shared'
 
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 
@@ -103,6 +103,28 @@ const Actions = ({ comment, onMode }: { comment: Comment; onMode: (mode: Mode) =
   )
 }
 
+const OUT = { target: '_blank', rel: 'nofollow noopener ugc' }
+
+const Name = ({ author }: { author: Author }) =>
+  author.url === null ? (
+    <strong>{author.name}</strong>
+  ) : (
+    <a href={author.url} {...OUT}>
+      <strong>{author.name}</strong>
+    </a>
+  )
+
+const Elsewhere = ({ url }: { url: string | null }) => {
+  const { t } = useShared()
+  const host = /^https?:\/\/([^/]+)/.exec(url ?? '')?.[1]
+
+  return url === null || host === undefined ? null : (
+    <a class="quiet" href={url} {...OUT}>
+      {t.on_host(host)}
+    </a>
+  )
+}
+
 type Mode = 'view' | 'reply' | 'edit' | 'confirm'
 
 const Item = ({ comment, replies, root }: { comment: Comment; replies: Comment[]; root: Comment }) => {
@@ -135,7 +157,7 @@ const Item = ({ comment, replies, root }: { comment: Comment; replies: Comment[]
       <Avatar name={author.name} url={author.avatar_url} size={small ? 32 : 40} />
       <div class="main">
         <div class="meta">
-          <strong>{author.name}</strong>
+          <Name author={author} />
           {author.owner && <span class="badge">{t.author}</span>}
           {comment.rating !== null && <Stars rating={comment.rating} label={t.rated(comment.rating)} />}
           <Stamp comment={comment} />
@@ -144,6 +166,7 @@ const Item = ({ comment, replies, root }: { comment: Comment; replies: Comment[]
               {t.edited}
             </button>
           )}
+          <Elsewhere url={comment.fediverse_url} />
         </div>
         <Notes comment={comment} />
         {mode === 'edit' ? (
@@ -305,7 +328,7 @@ export const App = ({ api, page, t, lang, root }: Props) => {
     }
   }, [api, finish, reload])
 
-  const signIn = (provider: string): void => {
+  const signIn = (provider: string, connect = false): void => {
     const popup = window.open('', 'oratorium-login', 'popup,width=460,height=640')
     if (popup === null) {
       setSigning('blocked')
@@ -317,7 +340,7 @@ export const App = ({ api, page, t, lang, root }: Props) => {
     void api
       .call<Ticket>('/api/auth/tickets', {
         method: 'POST',
-        json: { site_id: page.site, return_url: location.href.split('#')[0] },
+        json: { site_id: page.site, return_url: location.href.split('#')[0], connect },
       })
       .then((ticketed) => {
         if ('error' in ticketed) {

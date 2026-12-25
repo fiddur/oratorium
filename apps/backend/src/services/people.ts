@@ -48,7 +48,9 @@ export const listPeople = ({ db, config }: Needs, q: string | undefined): Person
     .orderBy(desc(account.last_seen_at))
     .all()
     .filter(
-      (row) => needle === '' || `${row.display_name}\n${row.email ?? ''}`.toLowerCase().includes(needle),
+      (row) =>
+        needle === '' ||
+        `${row.display_name}\n${row.email ?? ''}\n${row.remote_url ?? ''}`.toLowerCase().includes(needle),
     )
     .slice(0, 500)
     .map((row) => ({
@@ -57,7 +59,7 @@ export const listPeople = ({ db, config }: Needs, q: string | undefined): Person
       email: row.email,
       avatar_url: avatarUrl(config, row),
       role: row.role,
-      providers: providers.get(row.id) ?? [],
+      providers: row.remote_url === null ? (providers.get(row.id) ?? []) : [row.remote_url],
       comment_count: counts.get(row.id) ?? 0,
       blocked_at: row.blocked_at,
       blocked_note: row.blocked_note,

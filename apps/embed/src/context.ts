@@ -20,7 +20,7 @@ export interface Shared {
   page: PageInfo
   thread: Thread
   reload: () => Promise<void>
-  signIn: (provider: string) => void
+  signIn: (provider: string, connect?: boolean) => void
   signOut: () => void
   signing: 'idle' | 'waiting' | 'blocked' | 'failed'
   openHistory: (comment: Comment) => void

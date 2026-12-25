@@ -10,7 +10,7 @@ export const moderationModes = ['open', 'first', 'all'] as const
 
 export const notifyModes = ['none', 'held', 'all'] as const
 
-export const providerKinds = ['oidc', 'facebook', 'dev'] as const
+export const providerKinds = ['oidc', 'facebook', 'mastodon', 'dev'] as const
 
 export const commentStatuses = ['visible', 'pending', 'hidden'] as const
 

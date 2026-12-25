@@ -49,3 +49,17 @@ export const isPublicHost = async (hostname: string): Promise<boolean> => {
     return false
   }
 }
+
+export const limited = async (body: Response['body'], most: number): Promise<Buffer | undefined> => {
+  if (body === null) return undefined
+
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for await (const chunk of body) {
+    total += chunk.length
+    if (total > most) return undefined
+    chunks.push(chunk)
+  }
+
+  return Buffer.concat(chunks)
+}

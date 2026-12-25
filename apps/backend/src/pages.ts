@@ -24,13 +24,14 @@ input{font:inherit;padding:12px 14px;border:1px solid var(--line);border-radius:
 .foot{margin-top:auto;font-size:.8125rem;color:var(--quiet)}
 `
 
-const shell = (title: string, body: Html, script = false): string =>
+const shell = (title: string, body: Html, script = false, onward?: string): string =>
   html`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
+        ${onward === undefined ? '' : html`<meta http-equiv="refresh" content="0;url=${onward}" />`}
         <title>${title}</title>
         <style>
           ${raw(STYLE)}
@@ -127,6 +128,58 @@ export const devPage = (state: string): string =>
         <label>Name <input name="name" required maxlength="60" autofocus /></label>
         <button class="idp" type="submit">Continue</button>
       </form>`,
+  )
+
+export interface ServerView {
+  state: string
+  provider: PublicProvider
+  problem: string | undefined
+}
+
+export const serverPage = ({ state, provider, problem }: ServerView): string =>
+  shell(
+    `Sign in with ${provider.label}`,
+    html`<div>
+        <h1>Where is your account?</h1>
+        <p class="quiet">
+          ${provider.label} accounts live on many servers. Type yours, or your whole handle.
+        </p>
+      </div>
+      <form class="list" method="get" action="/auth/start/${provider.id}">
+        <input type="hidden" name="state" value="${state}" />
+        <label
+          >Your server or handle
+          <input
+            name="server"
+            required
+            maxlength="300"
+            autofocus
+            autocapitalize="none"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="mastodon.social or @you@mastodon.social"
+        /></label>
+        ${problem === undefined ? '' : html`<p role="alert">${problem}</p>`}
+        <button class="idp" type="submit">Continue</button>
+      </form>
+      <div class="small quiet">
+        <p>
+          You sign in on your own server and it asks whether Oratorium may read your profile and post for you.
+          Nothing is posted unless you leave the box ticked when you write a comment.
+        </p>
+      </div>`,
+  )
+
+export const onwardPage = (host: string, target: string): string =>
+  shell(
+    'Signing in',
+    html`<div>
+        <h1>Taking you to ${host}</h1>
+        <p class="quiet">If nothing happens, use the link.</p>
+      </div>
+      <p><a class="idp" href="${target}">Continue on ${host}</a></p>`,
+    false,
+    target,
   )
 
 export const demoPage = (siteId: string): string =>

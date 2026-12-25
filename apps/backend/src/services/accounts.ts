@@ -9,6 +9,7 @@ import type { Deps } from '../deps.ts'
 
 import { account, identity, session } from '../db/schema.ts'
 import { digestOf, mintToken, newId } from '../tokens.ts'
+import { fediverseOf } from './fediverse.ts'
 
 export type Account = typeof account.$inferSelect
 
@@ -22,12 +23,13 @@ export interface Profile {
 export const avatarUrl = (config: Config, row: Pick<Account, 'id' | 'avatar_at'>): string | null =>
   row.avatar_at === null ? null : `${config.public_url}/api/avatars/${row.id}?v=${Date.parse(row.avatar_at)}`
 
-export const toMe = (config: Config, row: Account): Me => ({
+export const toMe = ({ config, db }: Pick<Deps, 'config' | 'db'>, row: Account): Me => ({
   id: row.id,
   name: row.display_name,
   avatar_url: avatarUrl(config, row),
   role: row.role,
   blocked: row.blocked_at !== null,
+  fediverse: fediverseOf(db, row.id),
 })
 
 export const accountOf = (db: Database, id: string): Account | undefined =>
@@ -85,8 +87,8 @@ export const endSession = ({ db }: Deps, token: string): void => {
 
 const UNSAFE = new RegExp(`[${NAME_UNSAFE}]+`, 'gu')
 
-const nameOf = (profile: Profile): string => {
-  const name = (profile.name ?? '').replaceAll(UNSAFE, ' ').replaceAll(/\s+/g, ' ').trim().slice(0, 60)
+export const nameOf = (given: string | null): string => {
+  const name = (given ?? '').replaceAll(UNSAFE, ' ').replaceAll(/\s+/g, ' ').trim().slice(0, 60)
 
   return /[\p{L}\p{N}]/u.test(name) ? name : 'Guest'
 }
@@ -111,7 +113,7 @@ export const signInWith = ({ db, now }: Deps, providerId: string, profile: Profi
     id: newId(),
     kind: 'local',
     remote_url: null,
-    display_name: nameOf(profile),
+    display_name: nameOf(profile.name),
     email: profile.email,
     avatar_at: null,
     role: 'user',
@@ -129,6 +131,31 @@ export const signInWith = ({ db, now }: Deps, providerId: string, profile: Profi
   })
 
   return made
+}
+
+export const attach = (
+  { db, now }: Deps,
+  accountId: string,
+  providerId: string,
+  subject: string,
+): Account | undefined => {
+  const owner = db
+    .select({ account_id: identity.account_id })
+    .from(identity)
+    .where(and(eq(identity.provider_id, providerId), eq(identity.subject, subject)))
+    .get()
+  if (owner !== undefined && owner.account_id !== accountId) return undefined
+
+  const found = accountOf(db, accountId)
+  if (found === undefined || found.kind !== 'local') return undefined
+
+  if (owner === undefined) {
+    db.insert(identity)
+      .values({ provider_id: providerId, subject, account_id: accountId, created_at: now().toISOString() })
+      .run()
+  }
+
+  return found
 }
 
 export const rename = ({ db }: Deps, accountId: string, displayName: string): void => {

@@ -12,9 +12,15 @@ export type Role = (typeof roles)[number]
 
 export type Tombstone = 'removed' | 'hidden' | 'held'
 
+export interface Fediverse {
+  handle: string
+  url: string
+}
+
 export interface Author {
   id: string
   name: string
+  url: string | null
   avatar_url: string | null
   owner: boolean
 }
@@ -27,6 +33,7 @@ export interface Comment {
   markdown: string | null
   status: CommentStatus
   rating: number | null
+  fediverse_url: string | null
   tombstone: Tombstone | null
   created_at: string
   edited_at: string | null
@@ -40,6 +47,7 @@ export interface Me {
   avatar_url: string | null
   role: Role
   blocked: boolean
+  fediverse: Fediverse | null
 }
 
 export interface PublicProvider {

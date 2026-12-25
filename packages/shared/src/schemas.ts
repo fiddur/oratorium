@@ -50,6 +50,7 @@ export const commentInputSchema = z.object({
   parent_id: z.string().max(40).nullable().default(null),
   markdown: markdownSchema,
   rating: ratingSchema.default(null),
+  share: z.boolean().default(false),
 })
 
 export type CommentInput = z.infer<typeof commentInputSchema>
@@ -82,6 +83,7 @@ export const loginStartSchema = z.object({
     .url({ protocol: /^https?$/ })
     .max(2000)
     .optional(),
+  connect: z.boolean().default(false),
 })
 
 export const loginClaimSchema = z.object({
@@ -117,7 +119,9 @@ export const providerInputSchema = z
     enabled: z.boolean().default(true),
   })
   .refine((value) => value.kind !== 'oidc' || value.issuer !== null, { path: ['issuer'] })
-  .refine((value) => value.kind === 'dev' || value.client_id !== '', { path: ['client_id'] })
+  .refine((value) => value.kind === 'dev' || value.kind === 'mastodon' || value.client_id !== '', {
+    path: ['client_id'],
+  })
 
 export type ProviderInput = z.infer<typeof providerInputSchema>
 

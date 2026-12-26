@@ -79,6 +79,13 @@ export const signedFor = (
   return { account: found.account, origin: found.session.origin }
 }
 
+export const sessionLives = ({ db, now }: Pick<Deps, 'db' | 'now'>, token_hash: string): boolean =>
+  db
+    .select({ token_hash: session.token_hash })
+    .from(session)
+    .where(and(eq(session.token_hash, token_hash), gt(session.expires_at, now().toISOString())))
+    .get() !== undefined
+
 export const endSession = ({ db }: Deps, token: string): void => {
   const token_hash = digestOf(token)
 

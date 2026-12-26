@@ -13,7 +13,7 @@ import type { Asked } from '../services/push.ts'
 
 import { bodyOf, fail, homeViewerOf, originOk, textOf, tokenHashOf, viewerOf } from '../http.ts'
 import { MANIFEST, PUSH_SCRIPT, pushGonePage, pushPage, WORKER_SCRIPT } from '../push-page.ts'
-import { accountOf } from '../services/accounts.ts'
+import { accountOf, sessionLives } from '../services/accounts.ts'
 import { onSite } from '../services/comments.ts'
 import { followedBy, followPage, setFollowing } from '../services/follow.ts'
 import { moderatedSites } from '../services/moderation.ts'
@@ -27,6 +27,7 @@ import {
   removeDevice,
   removeHere,
   testPush,
+  usableKeys,
 } from '../services/push.ts'
 import { siteOf } from '../services/sites.ts'
 import { digestOf, mintToken } from '../tokens.ts'
@@ -66,7 +67,11 @@ export const registerPushRoutes = (app: FastifyInstance, deps: Deps): void => {
   const ticketOf = (offered: string | undefined): Ticket | undefined => {
     const found = offered === undefined ? undefined : tickets.get(digestOf(offered))
 
-    return found !== undefined && found.at > now().getTime() - LIFETIME_MS ? found : undefined
+    return found !== undefined &&
+      found.at > now().getTime() - LIFETIME_MS &&
+      sessionLives(deps, found.session_hash)
+      ? found
+      : undefined
   }
 
   const overview = (accountId: string): PushOverview => {
@@ -153,7 +158,10 @@ export const registerPushRoutes = (app: FastifyInstance, deps: Deps): void => {
 
     const input = bodyOf(pushDeviceSchema, request)
     if (input === undefined) return fail(reply, 400, 'invalid')
-    if (!(await deps.public_host(new URL(input.endpoint).hostname))) return fail(reply, 400, 'invalid')
+    if (ticketOf(input.ticket) === undefined) return fail(reply, 410, 'expired')
+    if (!usableKeys(input.keys) || !(await deps.public_host(new URL(input.endpoint).hostname))) {
+      return fail(reply, 400, 'invalid')
+    }
 
     const ticket = ticketOf(input.ticket)
     const person = ticket === undefined ? undefined : accountOf(db, ticket.account_id)

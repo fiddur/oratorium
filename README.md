@@ -161,7 +161,9 @@ Browsers only let the comment server's own address ask for permission, so turnin
 small window there. Turned on by the comments, it covers that site; turned on under **Notifications** in
 the admin, which is open to everyone who can sign in, it covers every site on the server. That page also
 lists the devices and the followed pages, chooses what to be told about, and sends a test. Signing out
-turns off what was turned on from that sign-in.
+turns off what was turned on from that sign-in. A sign-in lasts 90 days; when it runs out, a last
+notification says so, and turning them on again takes a new sign-in. A browser tells one person at a time:
+turning notifications on as someone else ends them for the one before.
 
 - iPhones and iPads (iOS 16.4 or later) only allow it from the Home Screen: open
   `/admin/notifications` on the comment server, add it to the Home Screen, open it there and sign in.

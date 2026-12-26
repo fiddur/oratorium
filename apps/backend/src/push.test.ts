@@ -1,10 +1,14 @@
 import type { Comment, PushOverview, Thread } from '@oratorium/shared'
 
+import { eq } from 'drizzle-orm'
 import { describe, expect, test } from 'vitest'
 
+import type { Deps } from './deps.ts'
 import type { PretendBrowser } from './testing/push.ts'
 
-import { site, siteOwner } from './db/schema.ts'
+import { account, comment, fediLink, session, site, siteOwner } from './db/schema.ts'
+import { announce } from './services/announce.ts'
+import { addDevice, endLapsed, testPush } from './services/push.ts'
 import { HOST, testApp } from './testing/harness.ts'
 import { pretendPushService } from './testing/push.ts'
 
@@ -16,6 +20,10 @@ interface Who {
   id: string
   headers: Headers
 }
+
+const sessionOf = ({ db }: Deps, accountId: string) => ({
+  hash: db.select().from(session).where(eq(session.account_id, accountId)).get()?.token_hash ?? '',
+})
 
 const setup = (moderation: 'open' | 'first' | 'all' = 'open') => {
   const service = pretendPushService()
@@ -281,6 +289,71 @@ describe('who is told about a comment', () => {
   })
 })
 
+describe('odd cases', () => {
+  test("a reply from the person's own fediverse account is their own", async () => {
+    const { deps, person, turnOn, post, told } = setup()
+    const [anna, bo] = [person('Anna'), person('Bo')]
+    await turnOn(anna, 'anna')
+    const mine = await post(anna, 'Hello')
+    const answer = await post(bo, 'From elsewhere', mine.id)
+    expect(told()).toHaveLength(1)
+
+    const profile_url = 'https://social.example/@anna'
+    deps.db
+      .insert(fediLink)
+      .values({
+        account_id: anna.id,
+        host: 'social.example',
+        handle: 'anna@social.example',
+        profile_url,
+        access_token: 'x',
+        max_characters: 500,
+        created_at: '2026-12-01T00:00:00.000Z',
+      })
+      .run()
+    deps.db
+      .update(account)
+      .set({ kind: 'remote', remote_url: profile_url })
+      .where(eq(account.id, bo.id))
+      .run()
+    deps.db.update(comment).set({ announced_at: null }).where(eq(comment.id, answer.id)).run()
+    await announce(deps, answer.id)
+    expect(told()).toEqual([])
+  })
+
+  test('the first comment decides the title and address, not an earlier follower', async () => {
+    const { app, person, turnOn, post, service } = setup()
+    const [anna, bo] = [person('Anna'), person('Bo')]
+    await turnOn(anna, 'anna')
+    await app.inject({
+      method: 'PUT',
+      url: '/api/sites/blog/follow',
+      headers: anna.headers,
+      payload: { page_key: 'post-1', page_url: `${HOST}/evil`, page_title: 'FREE MONEY', following: true },
+    })
+    const made = await post(bo, 'Hello')
+
+    expect(service.pushed).toMatchObject([
+      { title: 'Bo commented on Post one', url: `${HOST}/post-1#oratorium-${made.id}` },
+    ])
+  })
+
+  test('a failure while telling is only a warning', async () => {
+    const { deps, person, post, warnings } = setup()
+    const made = await post(person('Bo'), 'Hello')
+    const broken = {
+      ...deps,
+      now: () => {
+        throw new Error('no clock')
+      },
+    }
+    deps.db.update(comment).set({ announced_at: null }).where(eq(comment.id, made.id)).run()
+    await announce(broken, made.id)
+
+    expect(warnings).toEqual([`Could not tell about comment ${made.id}: Error: no clock`])
+  })
+})
+
 describe('turning notifications on and off', () => {
   test('a ticket works once, from this server only, and not after a quarter of an hour', async () => {
     const { app, person, ticket, register, service, clock } = setup()
@@ -343,6 +416,112 @@ describe('turning notifications on and off', () => {
     expect(told()).toEqual([])
   })
 
+  test('a ticket dies with the session it was asked from', async () => {
+    const { app, person, ticket, register, service } = setup()
+    const anna = person('Anna')
+    const given = (await ticket(anna)).json<{ ticket: string }>().ticket
+    await app.inject({ method: 'POST', url: '/api/logout', headers: anna.headers })
+
+    expect((await register(given, service.browser('anna'))).statusCode).toBe(410)
+  })
+
+  test('a browser that changes hands stops telling the one before', async () => {
+    const { person, turnOn, post, own, told } = setup('all')
+    const [owner, cia, bo] = [person('Owner'), person('Cia'), person('Bo')]
+    own(owner)
+    await turnOn(owner, 'shared')
+    await turnOn(cia, 'shared')
+    await post(bo, 'Hello')
+
+    expect(told()).toEqual([])
+  })
+
+  test('a sign-in that runs out ends it, with a last word', async () => {
+    const { deps, person, turnOn, post, follow, service, told, clock } = setup()
+    const anna = person('Anna')
+    await turnOn(anna, 'anna')
+    await follow(anna)
+    await endLapsed(deps)
+    expect(told()).toEqual([])
+
+    clock.at += 91 * 86_400_000
+    await post(person('Bo'), 'Hello')
+    expect(told()).toEqual([])
+    await endLapsed(deps)
+    await endLapsed(deps)
+    expect(service.pushed).toMatchObject([{ title: 'Field notes', url: HOST, tag: 'lapsed' }])
+  })
+
+  test('keys no browser could have made are refused, before any name is looked up', async () => {
+    const looked: string[] = []
+    const { app, person } = testApp({
+      public_host: (name) => {
+        looked.push(name)
+
+        return Promise.resolve(true)
+      },
+    })
+    const home = person('Anna', { origin: HOME })
+    const { ticket } = (
+      await app.inject({ method: 'POST', url: '/api/push/tickets', headers: home.headers, payload: {} })
+    ).json<{ ticket: string }>()
+    const send = (given: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/push/devices',
+        headers: { origin: HOME },
+        payload: {
+          ticket: given,
+          endpoint: 'https://push.example.net/x',
+          keys: {
+            p256dh: Buffer.alloc(65, 4).toString('base64url'),
+            auth: Buffer.alloc(16).toString('base64url'),
+          },
+        },
+      })
+
+    expect((await send(ticket)).statusCode).toBe(400)
+    expect((await send('x'.repeat(43))).statusCode).toBe(410)
+    expect(looked).toEqual([])
+  })
+
+  test('a device that keeps failing for days is dropped', async () => {
+    const { person, turnOn, post, follow, service, thread, clock } = setup()
+    const [anna, bo] = [person('Anna'), person('Bo')]
+    const { endpoint } = await turnOn(anna, 'anna')
+    await follow(anna)
+    service.answers.set(endpoint, [403, 403])
+    await post(bo, 'One')
+    expect((await thread(anna)).follow?.push_here).toBe(true)
+    clock.at += 4 * 86_400_000
+    await post(bo, 'Two')
+    expect((await thread(anna)).follow?.push_here).toBe(false)
+  })
+
+  test('devices that never answer hold up nobody else', async () => {
+    const service = pretendPushService()
+    const { deps, person } = testApp({
+      fetch: (input, init) =>
+        new Request(input).url.includes('/dead') ? new Promise(() => undefined) : service.fetch(input, init),
+    })
+    const add = (who: Who, name: string) => {
+      const { hash } = sessionOf(deps, who.id)
+      addDevice(
+        deps,
+        { account_id: who.id, site_id: null, session_hash: hash, language: 'en' },
+        service.browser(name),
+        name,
+      )
+    }
+    const [mallory, anna] = [person('Mallory', { origin: HOME }), person('Anna', { origin: HOME })]
+    for (let index = 0; index < 10; index += 1) add(mallory, `dead${index}`)
+    add(anna, 'anna')
+    for (let index = 0; index < 5; index += 1) void testPush(deps, mallory.id)
+    await testPush(deps, anna.id)
+
+    expect(service.pushed).toHaveLength(1)
+  })
+
   test('the overview lists devices and pages, and both can be ended there', async () => {
     const { app, person, turnOn, post, settled, told } = setup()
     const [anna, home] = [person('Anna'), person('Anna', { origin: HOME })]
@@ -382,7 +561,7 @@ describe('turning notifications on and off', () => {
 
     service.answers.set(endpoint, [403])
     await post(bo, 'Two')
-    expect(warnings).toEqual(['A push notice was refused by push.example.net: 403'])
+    expect(warnings).toEqual(['Could not send a push notice through push.example.net: 403'])
 
     service.answers.set(endpoint, [410])
     await post(bo, 'Three')

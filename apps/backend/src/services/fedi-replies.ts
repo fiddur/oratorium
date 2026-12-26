@@ -413,6 +413,7 @@ const revise = async (deps: Deps, known: StatusRow, reply: Reply, sure: Sure): P
       .run()
     if (again) tx.update(comment).set({ status: 'pending' }).where(eq(comment.id, row.id)).run()
   })
+  if (again) void announce(deps, row.id)
 }
 
 const takeTurns = <Row>(rows: Row[], turn: number, count: number): Row[] => {

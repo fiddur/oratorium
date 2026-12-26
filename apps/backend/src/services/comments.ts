@@ -218,7 +218,13 @@ export const threadOf = (
 
 export const ensurePage = (db: Reader, at: string, siteId: string, input: PageInput): string => {
   const known = pageOf(db, siteId, input.page_key)
-  if (known !== undefined) return known.id
+  if (known !== undefined) {
+    if (countOf(db, comment, eq(comment.page_id, known.id)) === 0) {
+      db.update(page).set({ url: input.page_url, title: input.page_title }).where(eq(page.id, known.id)).run()
+    }
+
+    return known.id
+  }
 
   const id = newId()
   db.insert(page)

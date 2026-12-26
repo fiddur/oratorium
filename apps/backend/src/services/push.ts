@@ -1,14 +1,14 @@
 import type { PushChoice, PushDevice, PushLanguage } from '@oratorium/shared'
 import type { PushDeviceInput } from '@oratorium/shared/schemas'
 
-import { and, asc, eq, isNull, or } from 'drizzle-orm'
-import { generateRequestDetails } from 'web-push'
+import { and, asc, eq, isNotNull, isNull, ne, not, or, sql } from 'drizzle-orm'
+import { encrypt, generateRequestDetails } from 'web-push'
 
 import type { Deps } from '../deps.ts'
 
 import { pushChoice, pushDevice, site } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
-import { createGate } from './pace.ts'
+import { createLanes } from './pace.ts'
 
 export type DeviceRow = typeof pushDevice.$inferSelect
 
@@ -27,9 +27,7 @@ const PAUSES_MS = [2000, 15_000]
 
 const MOST_DEVICES = 10
 
-const SENDS_AT_ONCE = 8
-
-const MOST_WAITING = 2000
+const GIVE_UP_AFTER_MS = 3 * 86_400_000
 
 const HOME = 'https://github.com/fiddur/oratorium'
 
@@ -83,6 +81,16 @@ export const devicesOf = ({ db }: Pick<Deps, 'db'>, accountId: string): PushDevi
     .orderBy(asc(pushDevice.created_at))
     .all()
 
+export const usableKeys = ({ p256dh, auth }: PushDeviceInput['keys']): boolean => {
+  try {
+    encrypt(p256dh, auth, 'x', 'aes128gcm')
+
+    return true
+  } catch {
+    return false
+  }
+}
+
 export interface Asked {
   account_id: string
   site_id: string | null
@@ -126,7 +134,7 @@ export const addDevice = (
 
   db.transaction((tx) => {
     tx.delete(pushDevice)
-      .where(and(same, eq(pushDevice.endpoint, endpoint)))
+      .where(and(eq(pushDevice.endpoint, endpoint), or(same, ne(pushDevice.account_id, asked.account_id))))
       .run()
     const others = tx
       .select({ id: pushDevice.id })
@@ -174,77 +182,177 @@ export const removeHere = (
     .run()
 }
 
-const attempt = async (deps: Deps, device: DeviceRow, message: PushMessage): Promise<number> => {
-  const { push_keys, public_url } = deps.config
+const LONGEST_MESSAGE = 3500
+
+const fits = (message: PushMessage): boolean => Buffer.byteLength(JSON.stringify(message)) <= LONGEST_MESSAGE
+
+const fitted = (message: PushMessage): PushMessage => {
+  if (fits(message)) return message
+
+  const short = { ...message, body: '' }
+
+  return fits(short) ? short : { ...short, url: new URL(message.url).origin }
+}
+
+const requestFor = ({ config }: Pick<Deps, 'config'>, device: DeviceRow, message: PushMessage) => {
+  const { push_keys, public_url } = config
   const { headers, body } = generateRequestDetails(
     { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } },
-    JSON.stringify(message),
+    JSON.stringify(fitted(message)),
     {
       TTL: KEPT_SECONDS,
       vapidDetails: { subject: public_url.startsWith('https:') ? public_url : HOME, ...push_keys },
     },
   )
-  const answered = await deps.fetch(device.endpoint, {
+
+  return {
     method: 'POST',
     headers: Object.entries(headers)
       .filter(([name]) => name.toLowerCase() !== 'content-length')
       .map(([name, value]): [string, string] => [name, String(value)]),
     body: new Uint8Array(body),
-    redirect: 'manual',
-    signal: AbortSignal.timeout(WAIT_MS),
-  })
-  await answered.body?.cancel()
+  }
+}
 
-  return answered.status
+const attempt = async (deps: Deps, device: DeviceRow, message: PushMessage): Promise<number> => {
+  const request = requestFor(deps, device, message)
+  try {
+    if (!(await deps.public_host(new URL(device.endpoint).hostname))) return 0
+
+    const answered = await deps.fetch(device.endpoint, {
+      ...request,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(WAIT_MS),
+    })
+    await answered.body?.cancel()
+
+    return answered.status
+  } catch {
+    return 0
+  }
 }
 
 const worthRetrying = (status: number): boolean => status === 0 || status === 429 || status >= 500
 
+const inTurn = createLanes({ all: 32, each: [2, 16], waiting: 5000, waiting_each: 60 })
+
+const forget = ({ db }: Pick<Deps, 'db'>, { endpoint }: DeviceRow): void => {
+  db.delete(pushDevice).where(eq(pushDevice.endpoint, endpoint)).run()
+}
+
+const noteFailure = (deps: Deps, device: DeviceRow, reason: string): void => {
+  const { db, now, warn } = deps
+  const { hostname } = new URL(device.endpoint)
+  const at = now()
+  const since =
+    db.select().from(pushDevice).where(eq(pushDevice.id, device.id)).get()?.failing_since ?? undefined
+  warn(`Could not send a push notice through ${hostname}: ${reason}`)
+
+  if (since !== undefined && Date.parse(since) < at.getTime() - GIVE_UP_AFTER_MS) forget(deps, device)
+  else if (since === undefined) {
+    db.update(pushDevice).set({ failing_since: at.toISOString() }).where(eq(pushDevice.id, device.id)).run()
+  }
+}
+
 const deliver = async (deps: Deps, device: DeviceRow, message: PushMessage): Promise<void> => {
   const { hostname } = new URL(device.endpoint)
-  if (!(await deps.public_host(hostname))) return
+  let last = 'no answer'
 
   for (const pause of [0, ...PAUSES_MS]) {
     if (pause > 0) await deps.wait(pause)
 
-    const status = await attempt(deps, device, message).catch(() => 0)
-    if (status >= 200 && status < 300) return
-    if (status === 404 || status === 410) {
-      deps.db.delete(pushDevice).where(eq(pushDevice.endpoint, device.endpoint)).run()
+    const status = await inTurn([device.account_id, hostname], () => attempt(deps, device, message))
+    if (status === 'full') return deps.warn('Too many push notices are waiting; one was dropped.')
+    if (status === 404 || status === 410) return forget(deps, device)
+    if (status >= 200 && status < 300) {
+      deps.db
+        .update(pushDevice)
+        .set({ failing_since: null })
+        .where(and(eq(pushDevice.id, device.id), isNotNull(pushDevice.failing_since)))
+        .run()
 
       return
     }
-    if (!worthRetrying(status)) return deps.warn(`A push notice was refused by ${hostname}: ${status}`)
+
+    last = status === 0 ? 'no answer' : String(status)
+    if (!worthRetrying(status)) break
   }
 
-  deps.warn(`Could not send a push notice through ${hostname}`)
+  noteFailure(deps, device, last)
 }
-
-const inTurn = createGate(SENDS_AT_ONCE, MOST_WAITING)
 
 export const sendPush = async (deps: Deps, device: DeviceRow, message: PushMessage): Promise<void> => {
   try {
-    const done = await inTurn(() => deliver(deps, device, message))
-    if (done === 'full') deps.warn('Too many push notices are waiting; one was dropped.')
+    await deliver(deps, device, message)
   } catch (failure) {
     deps.warn(`Could not send a push notice: ${String(failure)}`)
   }
 }
 
+export const liveSession = ({ now }: Pick<Deps, 'now'>) =>
+  sql`exists (select 1 from session s where s.token_hash = ${pushDevice.session_hash} and s.expires_at > ${now().toISOString()})`
+
+const OWN_TEXTS = {
+  en: {
+    test: 'This is what a notification looks like.',
+    lapsed: 'Notifications have stopped here because your sign-in ran out. Sign in to turn them on again.',
+  },
+  sv: {
+    test: 'Så här ser en avisering ut.',
+    lapsed: 'Aviseringarna har upphört här eftersom inloggningen gått ut. Logga in för att slå på dem igen.',
+  },
+}
+
+const once = (devices: DeviceRow[]): DeviceRow[] => [
+  ...new Map(devices.map((device) => [device.endpoint, device])).values(),
+]
+
 export const testPush = async (deps: Deps, accountId: string): Promise<void> => {
-  const devices = deps.db.select().from(pushDevice).where(eq(pushDevice.account_id, accountId)).all()
-  const each = new Map(devices.map((device) => [device.endpoint, device]))
+  const devices = deps.db
+    .select()
+    .from(pushDevice)
+    .where(and(eq(pushDevice.account_id, accountId), liveSession(deps)))
+    .all()
 
   await Promise.all(
-    [...each.values()].map((device) =>
+    once(devices).map((device) =>
       sendPush(deps, device, {
         title: 'Oratorium',
-        body:
-          device.language === 'sv'
-            ? 'Så här ser en avisering ut.'
-            : 'This is what a notification looks like.',
+        body: OWN_TEXTS[device.language].test,
         url: `${deps.config.public_url}/admin/notifications`,
         tag: 'test',
+      }),
+    ),
+  )
+}
+
+export const endLapsed = async (deps: Deps): Promise<void> => {
+  const { db, config } = deps
+  const lapsed = db
+    .select({ device: pushDevice, name: site.name, origins: site.origins })
+    .from(pushDevice)
+    .leftJoin(site, eq(site.id, pushDevice.site_id))
+    .where(not(liveSession(deps)))
+    .all()
+
+  for (const { device } of lapsed) db.delete(pushDevice).where(eq(pushDevice.id, device.id)).run()
+
+  const silent = lapsed.filter(
+    ({ device }) =>
+      db
+        .select({ id: pushDevice.id })
+        .from(pushDevice)
+        .where(eq(pushDevice.endpoint, device.endpoint))
+        .get() === undefined,
+  )
+
+  await Promise.all(
+    silent.map(({ device, name, origins }) =>
+      sendPush(deps, device, {
+        title: name ?? 'Oratorium',
+        body: OWN_TEXTS[device.language].lapsed,
+        url: origins?.[0] ?? `${config.public_url}/admin/notifications`,
+        tag: 'lapsed',
       }),
     ),
   )

@@ -67,6 +67,63 @@ export const createGate = (limit: number, maxWaiting: number) => {
   }
 }
 
+export interface Lanes {
+  all: number
+  each: number[]
+  waiting: number
+  waiting_each: number
+}
+
+interface Waiting {
+  keys: string[]
+  go: () => void
+}
+
+export const createLanes = ({ all, each, waiting: mostWaiting, waiting_each }: Lanes) => {
+  const busy = new Map<string, number>()
+  const waiting: Waiting[] = []
+  let total = 0
+
+  const count = (keys: string[], by: number): void => {
+    total += by
+    for (const key of keys) {
+      const now = (busy.get(key) ?? 0) + by
+      if (now === 0) busy.delete(key)
+      else busy.set(key, now)
+    }
+  }
+
+  const free = (keys: string[]): boolean =>
+    total < all && keys.every((key, index) => (busy.get(key) ?? 0) < (each[index] ?? all))
+
+  const next = (): void => {
+    const index = waiting.findIndex((one) => free(one.keys))
+    const [chosen] = index === -1 ? [] : waiting.splice(index, 1)
+    if (chosen === undefined) return
+
+    count(chosen.keys, 1)
+    chosen.go()
+  }
+
+  return async <Result>(names: string[], work: () => Promise<Result>): Promise<Result | 'full'> => {
+    const keys = names.map((name, index) => `${index} ${name}`)
+    if (free(keys)) count(keys, 1)
+    else {
+      const alike = waiting.filter((one) => one.keys[0] === keys[0]).length
+      if (waiting.length >= mostWaiting || alike >= waiting_each) return 'full'
+
+      await new Promise<void>((go) => waiting.push({ keys, go }))
+    }
+
+    try {
+      return await work()
+    } finally {
+      count(keys, -1)
+      next()
+    }
+  }
+}
+
 const groupsOf = (address: string): string[] => {
   const [head = '', tail = ''] = address.split('::')
   const start = head === '' ? [] : head.split(':')

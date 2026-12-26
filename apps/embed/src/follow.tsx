@@ -61,6 +61,7 @@ export const Following = () => {
     }
 
     setState('waiting')
+    addEventListener('focus', () => void reload(), { once: true })
     if (await allow(popup)) {
       popup.close()
       await settle(true)

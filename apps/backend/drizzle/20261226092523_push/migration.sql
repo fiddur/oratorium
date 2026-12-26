@@ -26,6 +26,7 @@ CREATE TABLE `push_device` (
 	`auth` text NOT NULL,
 	`language` text NOT NULL,
 	`label` text NOT NULL,
+	`failing_since` text,
 	`created_at` text NOT NULL,
 	CONSTRAINT `fk_push_device_account_id_account_id_fk` FOREIGN KEY (`account_id`) REFERENCES `account`(`id`) ON DELETE CASCADE,
 	CONSTRAINT `fk_push_device_site_id_site_id_fk` FOREIGN KEY (`site_id`) REFERENCES `site`(`id`) ON DELETE CASCADE

@@ -2,14 +2,22 @@ import type { AdminMe, Session } from '@oratorium/shared'
 
 import { useState } from 'preact/hooks'
 
+import type { SignInFailure } from '../auth.ts'
+
 import { keepToken } from '../api.ts'
-import { signIn, signInSentence } from '../auth.ts'
+import { ownWindow, signIn, signInSentence } from '../auth.ts'
 import { useTitle } from '../hooks.ts'
 import { Lone, Problem, Said } from '../parts.tsx'
 
-export const SignIn = ({ seen, done }: { seen: AdminMe; done: () => void }) => {
+interface Props {
+  seen: AdminMe
+  failed: SignInFailure | undefined
+  done: () => void
+}
+
+export const SignIn = ({ seen, failed, done }: Props) => {
   const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<string>()
+  const [failure, setFailure] = useState(() => (failed === undefined ? undefined : signInSentence(failed)))
 
   useTitle('Sign in')
 
@@ -20,7 +28,7 @@ export const SignIn = ({ seen, done }: { seen: AdminMe; done: () => void }) => {
       keepToken(session.token)
       done()
     }
-    void signIn({ provider_id, late: enter }).then((result) => {
+    void signIn({ provider_id, late: enter, may_leave: true }).then((result) => {
       setBusy(false)
       if ('failed' in result) return setFailure(signInSentence(result.failed))
 
@@ -65,7 +73,9 @@ export const SignIn = ({ seen, done }: { seen: AdminMe; done: () => void }) => {
       )}
       <Said>{busy ? 'Waiting for you to finish in the sign-in window…' : ''}</Said>
       <Problem failure={failure} />
-      <p class="foot bottom">Signing in happens in a small window that closes by itself.</p>
+      {ownWindow() ? null : (
+        <p class="foot bottom">Signing in happens in a small window that closes by itself.</p>
+      )}
     </Lone>
   )
 }

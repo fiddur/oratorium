@@ -6,6 +6,8 @@ const SETTLE_MS = 2500
 
 const PATIENCE_MS = 15 * 60_000
 
+const CLAIM_MS = 10_000
+
 const PASS_KEY = 'oratorium-admin-pass'
 
 export type SignInFailure = 'popup' | 'refused' | 'closed' | 'expired'
@@ -16,6 +18,7 @@ export interface SignInOptions {
   provider_id?: string | undefined
   setup_token?: string | undefined
   late?: ((session: Session) => void) | undefined
+  may_leave?: boolean
 }
 
 interface Ticket {
@@ -23,11 +26,12 @@ interface Ticket {
   state: string
 }
 
-const postJson = (path: string, body: unknown): Promise<Response | undefined> =>
+const postJson = (path: string, body: unknown, patience_ms = PATIENCE_MS): Promise<Response | undefined> =>
   fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(patience_ms),
   }).catch(() => undefined)
 
 const ticketFor = async (setup_token: string | undefined): Promise<Ticket | undefined> => {
@@ -44,12 +48,16 @@ const ticketFor = async (setup_token: string | undefined): Promise<Ticket | unde
 }
 
 const claim = async (ticket: string, code: string): Promise<SignInResult> => {
-  const response = await postJson('/api/auth/claim', { ticket, code })
+  const response = await postJson('/api/auth/claim', { ticket, code }, CLAIM_MS)
   if (response?.status !== 200) return { failed: 'expired' }
 
-  const session: Session = await response.json()
+  try {
+    const session: Session = await response.json()
 
-  return { session }
+    return { session }
+  } catch {
+    return { failed: 'expired' }
+  }
 }
 
 const passOf = (data: unknown): string | undefined =>
@@ -59,7 +67,7 @@ const passOf = (data: unknown): string | undefined =>
 
 const AWAY_KEY = 'oratorium-admin-away'
 
-const ownWindow = (): boolean => matchMedia('(display-mode: standalone)').matches
+export const ownWindow = (): boolean => matchMedia('(display-mode: standalone)').matches
 
 const ticketAway = (state: string | undefined): string | undefined => {
   const [ticket, kept] = localStorage.getItem(AWAY_KEY)?.split(' ') ?? []
@@ -67,7 +75,7 @@ const ticketAway = (state: string | undefined): string | undefined => {
   return kept !== undefined && kept === state ? ticket : undefined
 }
 
-export const takePass = async (): Promise<Session | undefined> => {
+export const takePass = async (): Promise<SignInResult | undefined> => {
   const pass = /^#oratorium-pass=([\w.-]+)$/.exec(location.hash)?.[1]
   if (pass === undefined) return undefined
 
@@ -76,9 +84,8 @@ export const takePass = async (): Promise<Session | undefined> => {
   const ticket = ticketAway(state)
   if (ticket !== undefined) {
     localStorage.removeItem(AWAY_KEY)
-    const result = await claim(ticket, code)
 
-    return 'session' in result ? result.session : undefined
+    return claim(ticket, code)
   }
 
   localStorage.setItem(PASS_KEY, pass)
@@ -145,6 +152,9 @@ const leaveFor = async (provider_id: string | undefined): Promise<SignInResult> 
   const made = await ticketFor(undefined)
   if (made === undefined) return { failed: 'refused' }
 
+  addEventListener('pageshow', (event) => {
+    if (event.persisted) location.reload()
+  })
   localStorage.setItem(AWAY_KEY, `${made.ticket} ${made.state}`)
   location.assign(startOf(made.state, provider_id))
 
@@ -155,8 +165,9 @@ export const signIn = async ({
   provider_id,
   setup_token,
   late,
+  may_leave = false,
 }: SignInOptions = {}): Promise<SignInResult> => {
-  if (ownWindow() && setup_token === undefined) return leaveFor(provider_id)
+  if (may_leave && ownWindow()) return leaveFor(provider_id)
 
   const popup = window.open('', 'oratorium-login', 'popup,width=460,height=640')
   if (popup === null) return { failed: 'popup' }

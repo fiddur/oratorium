@@ -142,6 +142,12 @@ const run = async () => {
   const alone = await app.newPage()
   alone.on('pageerror', (failure) => errors.push(String(failure)))
   await alone.goto(`${base}/admin/notifications`)
+  await alone.evaluate(() =>
+    localStorage.setItem('oratorium-admin-away', 'no-such-ticket-was-ever-given kept'),
+  )
+  await alone.goto(`${base}/admin/notifications#oratorium-pass=kept.no-such-code-was-ever-given`)
+  await alone.reload()
+  await alone.getByText('The sign-in took too long').waitFor()
   await alone.locator('button.idp').first().click()
   await alone.fill('input[name=name]', 'Reader')
   await alone.click('button[type=submit]')

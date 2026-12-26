@@ -1,6 +1,13 @@
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
-import { commentStatuses, moderationModes, notifyModes, providerKinds, roles } from '@oratorium/shared'
+import {
+  commentStatuses,
+  moderationModes,
+  notifyModes,
+  providerKinds,
+  pushLanguages,
+  roles,
+} from '@oratorium/shared'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 export const provider = sqliteTable('provider', {
@@ -138,6 +145,7 @@ export const comment = sqliteTable(
     status: text('status', { enum: commentStatuses }).notNull(),
     share: integer('share', { mode: 'boolean' }).notNull().default(false),
     removed_at: text('removed_at'),
+    announced_at: text('announced_at'),
     created_at: text('created_at').notNull(),
   },
   (table) => [
@@ -229,5 +237,57 @@ export const fediStatus = sqliteTable(
   (table) => [
     uniqueIndex('fedi_status_uri_idx').on(table.uri),
     index('fedi_status_check_idx').on(table.next_check_at),
+  ],
+)
+
+export const pageFollow = sqliteTable(
+  'page_follow',
+  {
+    page_id: text('page_id')
+      .notNull()
+      .references(() => page.id, { onDelete: 'cascade' }),
+    account_id: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    following: integer('following', { mode: 'boolean' }).notNull(),
+    changed_at: text('changed_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.page_id, table.account_id] }),
+    index('page_follow_account_idx').on(table.account_id),
+  ],
+)
+
+export const pushChoice = sqliteTable('push_choice', {
+  account_id: text('account_id')
+    .primaryKey()
+    .references(() => account.id, { onDelete: 'cascade' }),
+  replies: integer('replies', { mode: 'boolean' }).notNull(),
+  pages: integer('pages', { mode: 'boolean' }).notNull(),
+  sites: integer('sites', { mode: 'boolean' }).notNull(),
+})
+
+export const pushDevice = sqliteTable(
+  'push_device',
+  {
+    id: text('id').primaryKey(),
+    account_id: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    site_id: text('site_id').references(() => site.id, { onDelete: 'cascade' }),
+    session_hash: text('session_hash').notNull(),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    language: text('language', { enum: pushLanguages }).notNull(),
+    label: text('label').notNull(),
+    failing_since: text('failing_since'),
+    failures: integer('failures').notNull().default(0),
+    created_at: text('created_at').notNull(),
+  },
+  (table) => [
+    index('push_device_account_idx').on(table.account_id),
+    index('push_device_endpoint_idx').on(table.endpoint),
+    index('push_device_session_idx').on(table.session_hash),
   ],
 )

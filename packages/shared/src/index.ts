@@ -1,4 +1,13 @@
-import type { commentStatuses, moderationModes, notifyModes, providerKinds, roles } from './constants.ts'
+import type {
+  commentStatuses,
+  moderationModes,
+  notifyModes,
+  providerKinds,
+  pushLanguages,
+  roles,
+} from './constants.ts'
+
+export type PushLanguage = (typeof pushLanguages)[number]
 
 export type ModerationMode = (typeof moderationModes)[number]
 
@@ -61,12 +70,45 @@ export interface RatingSummary {
   average: number
 }
 
+export interface Follow {
+  following: boolean
+  push_here: boolean
+}
+
+export interface PushChoice {
+  replies: boolean
+  pages: boolean
+  sites: boolean
+}
+
+export interface PushDevice {
+  id: string
+  site_name: string | null
+  label: string
+  created_at: string
+}
+
+export interface FollowedPage {
+  id: string
+  title: string
+  url: string
+  site_name: string
+}
+
+export interface PushOverview {
+  choice: PushChoice
+  owns_site: boolean
+  devices: PushDevice[]
+  follows: FollowedPage[]
+}
+
 export interface Thread {
   site: { id: string; name: string }
   ratings: boolean
   rating_summary: RatingSummary | null
   me: Me | null
   can_moderate: boolean
+  follow: Follow | null
   providers: PublicProvider[]
   comments: Comment[]
   source_url: string
@@ -189,6 +231,7 @@ export {
   NAME_UNSAFE,
   notifyModes,
   providerKinds,
+  pushLanguages,
   RESERVED_IDS,
   roles,
   SLUG_RE,

@@ -1,4 +1,4 @@
-import type { PublicProvider } from '@oratorium/shared'
+import type { PublicProvider, PushLanguage } from '@oratorium/shared'
 
 import type { Html } from './html.ts'
 
@@ -8,6 +8,7 @@ const STYLE = `
 :root{color-scheme:light dark;--bg:#f5f5f2;--surface:#fff;--ink:#1b1d1c;--quiet:#5f6763;--line:#c9cdc6;--accent:#1f6f5c}
 @media (prefers-color-scheme:dark){:root{--bg:#161817;--surface:#1f2221;--ink:#eceeeb;--quiet:#a4aca7;--line:#3a3f3c;--accent:#7fd1bb}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:460px;min-height:100vh;margin:0 auto;padding:28px 36px 32px;display:flex;flex-direction:column;gap:28px}
 .brand{font-weight:600;letter-spacing:.01em;color:var(--quiet)}
@@ -24,14 +25,29 @@ input{font:inherit;padding:12px 14px;border:1px solid var(--line);border-radius:
 .foot{margin-top:auto;font-size:.8125rem;color:var(--quiet)}
 `
 
-const shell = (title: string, body: Html, script = false, onward?: string): string =>
+const APP_LINKS =
+  '<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/admin/assets/icon-192.png">'
+
+interface Extras {
+  script?: '/auth/done.js' | '/push.js'
+  onward?: string
+  manifest?: boolean
+  language?: PushLanguage
+}
+
+export const shell = (
+  title: string,
+  body: Html,
+  { script, onward, manifest = false, language = 'en' }: Extras = {},
+): string =>
   html`<!doctype html>
-    <html lang="en">
+    <html lang="${language}">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
         ${onward === undefined ? '' : html`<meta http-equiv="refresh" content="0;url=${onward}" />`}
+        ${manifest ? raw(APP_LINKS) : ''}
         <title>${title}</title>
         <style>
           ${raw(STYLE)}
@@ -42,7 +58,7 @@ const shell = (title: string, body: Html, script = false, onward?: string): stri
           <div class="brand">Oratorium</div>
           ${body}
         </main>
-        ${script ? raw('<script src="/auth/done.js"></script>') : ''}
+        ${script === undefined ? '' : html`<script src="${script}"></script>`}
       </body>
     </html>`.html
 
@@ -103,7 +119,7 @@ export const donePage = ({ state, code, origin, return_url }: DoneView): string 
       <h1>You are signed in</h1>
       <p class="quiet">This window closes by itself. If it stays open, close it and go back to the page.</p>
     </div>`,
-    true,
+    { script: '/auth/done.js' },
   )
 
 export const failedPage = (reason: string): string =>
@@ -210,8 +226,7 @@ export const onwardPage = (host: string, target: string): string =>
         <p class="quiet">If nothing happens, use the link.</p>
       </div>
       <p><a class="idp" href="${target}">Continue on ${host}</a></p>`,
-    false,
-    target,
+    { onward: target },
   )
 
 export const demoPage = (siteId: string): string =>

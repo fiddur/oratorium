@@ -12,6 +12,7 @@ import { checkReplies, createMemory } from './services/fedi-replies.ts'
 import { resumeShares } from './services/fediverse.ts'
 import { isPublicHost } from './services/net.ts'
 import { createPace } from './services/pace.ts'
+import { endLapsed } from './services/push.ts'
 import { createSandbox } from './services/sandbox.ts'
 
 const READ_EVERY_MS = 60_000
@@ -44,6 +45,9 @@ const reading = { busy: false }
 const reader = setInterval(() => {
   if (reading.busy) return
 
+  void endLapsed(deps).catch((failure: unknown) =>
+    app.log.warn(`Could not end lapsed push devices: ${String(failure)}`),
+  )
   reading.busy = true
   void resumeShares(deps)
     .then(() => checkReplies(deps, (siteId) => mayNotify(siteId, Date.now()), memory))

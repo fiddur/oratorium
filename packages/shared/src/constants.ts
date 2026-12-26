@@ -18,6 +18,8 @@ export const providerKinds = ['oidc', 'facebook', 'mastodon', 'dev'] as const
 
 export const commentStatuses = ['visible', 'pending', 'hidden'] as const
 
+export const pushLanguages = ['en', 'sv'] as const
+
 export const roles = ['user', 'admin'] as const
 
 export const lineOf = (value: string): string => value.replaceAll(/\p{Cc}/gu, ' ').trim()

@@ -16,8 +16,9 @@ import type { Account } from '../services/accounts.ts'
 import type { WriteError } from '../services/comments.ts'
 import type { Awaited } from '../services/fediverse.ts'
 
-import { bearerOf, bodyOf, fail, originOk, textOf, viewerOf } from '../http.ts'
+import { bearerOf, bodyOf, fail, originOk, textOf, tokenHashOf, viewerOf } from '../http.ts'
 import { accountOf, endSession, rename, toMe } from '../services/accounts.ts'
+import { announce } from '../services/announce.ts'
 import {
   canModerate,
   contextOf,
@@ -30,6 +31,7 @@ import {
   versionsOf,
 } from '../services/comments.ts'
 import { dropLink, sharedOf, syncShare, unshare } from '../services/fediverse.ts'
+import { followOf } from '../services/follow.ts'
 import { avatarFile, imageFile, MAX_UPLOAD_BYTES, storeImage } from '../services/images.ts'
 import { absoluteHtml, plainHtml } from '../services/markdown.ts'
 import { notifyOwners } from '../services/notify.ts'
@@ -98,6 +100,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps, awaited: 
         ratings: row.ratings,
         me: viewer === undefined ? null : toMe(deps, viewer),
         can_moderate: canModerate(db, row.id, viewer),
+        follow: viewer === undefined ? null : followOf(deps, row.id, key, viewer.id, tokenHashOf(request)),
         providers: publicProviders(deps),
         ...threadOf(deps, row, key, viewer),
         source_url: config.source_url,
@@ -132,6 +135,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps, awaited: 
     if ('error' in made) return fail(reply, STATUS[made.error], made.error)
 
     void notifyOwners(deps, row, made.page_id, made.comment, () => mayNotify(row.id, now().getTime()))
+    void announce(deps, made.comment.id)
     void syncShare(deps, made.comment.id)
 
     return reply.code(201).send(made.comment)
@@ -166,6 +170,7 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps, awaited: 
       void notifyOwners(deps, current.site, current.page.id, saved, () =>
         mayNotify(current.site.id, now().getTime()),
       )
+      void announce(deps, saved.id)
     }
 
     void syncShare(deps, saved.id)
@@ -227,7 +232,10 @@ export const registerThreadRoutes = (app: FastifyInstance, deps: Deps, awaited: 
     if (input === undefined) return fail(reply, 400, 'invalid')
 
     setStatus(deps, context.comment.id, input.status)
-    if (input.status === 'visible') void syncShare(deps, context.comment.id)
+    if (input.status === 'visible') {
+      void announce(deps, context.comment.id, viewer.id)
+      void syncShare(deps, context.comment.id)
+    }
 
     return reply.send({ id: context.comment.id, status: input.status })
   })

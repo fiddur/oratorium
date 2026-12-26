@@ -32,7 +32,11 @@ export const SignIn = ({ seen, done }: { seen: AdminMe; done: () => void }) => {
     <Lone>
       <div>
         <h1 class="hero">Sign in to Oratorium</h1>
-        <p class="quiet">to look after the comments on {location.host}</p>
+        <p class="quiet">
+          {location.pathname === '/admin/notifications'
+            ? 'to choose your notifications. Use the same sign-in as when you comment.'
+            : `to look after the comments on ${location.host}`}
+        </p>
       </div>
       {seen.setup_open ? (
         <p class="note">

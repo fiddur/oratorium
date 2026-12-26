@@ -8,6 +8,7 @@ import type { Strings } from './strings.ts'
 
 import { Composer } from './composer.tsx'
 import { Ctx, useShared } from './context.ts'
+import { Following } from './follow.tsx'
 import { History } from './history.tsx'
 import { Avatar, Stars } from './parts.tsx'
 import { fullTime, relativeTime } from './time.ts'
@@ -424,6 +425,7 @@ export const App = ({ api, page, t, lang, root }: Props) => {
             </a>
           )}
         </div>
+        <Following />
         <OwnerNote />
         {top.map((comment) => (
           <Item

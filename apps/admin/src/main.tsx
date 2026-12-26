@@ -5,10 +5,11 @@ import { LocationProvider, Router, useLocation } from 'preact-iso'
 import { useEffect, useMemo, useState } from 'preact/hooks'
 
 import type { Api } from './api.ts'
+import type { SignInFailure } from './auth.ts'
 import type { Routed, Shared } from './shared.ts'
 
-import { dropToken, makeApi, tokenOf } from './api.ts'
-import { relayPass } from './auth.ts'
+import { dropToken, keepToken, makeApi, tokenOf } from './api.ts'
+import { takePass } from './auth.ts'
 import './app.css'
 import { Comment } from './pages/comment.tsx'
 import { Comments } from './pages/comments.tsx'
@@ -20,8 +21,6 @@ import { Setup } from './pages/setup.tsx'
 import { SignIn } from './pages/signin.tsx'
 import { Sites } from './pages/sites.tsx'
 import { Lone, Problem } from './parts.tsx'
-
-relayPass()
 
 const plain = makeApi()
 
@@ -134,7 +133,7 @@ const Nothing = ({ name, out }: { name: string; out: () => void }) => (
   </Lone>
 )
 
-const App = () => {
+const App = ({ failed }: { failed: SignInFailure | undefined }) => {
   const { path } = useLocation()
   const [seen, setSeen] = useState<AdminMe>()
   const [failure, setFailure] = useState<unknown>()
@@ -186,7 +185,7 @@ const App = () => {
 
   if (path === '/admin/setup') return <Setup seen={seen} />
 
-  if (me === null) return <SignIn seen={seen} done={() => void reload()} />
+  if (me === null) return <SignIn seen={seen} failed={failed} done={() => void reload()} />
 
   const out = () => {
     void plain
@@ -223,11 +222,18 @@ const App = () => {
 
 const root = document.querySelector('#app')
 
-if (root !== null) {
+const start = async (): Promise<void> => {
+  const back = await takePass()
+  if (back !== undefined && 'session' in back) keepToken(back.session.token)
+  const failed = back !== undefined && 'failed' in back ? back.failed : undefined
+  if (root === null) return
+
   render(
     <LocationProvider scope="/admin">
-      <App />
+      <App failed={failed} />
     </LocationProvider>,
     root,
   )
 }
+
+void start()

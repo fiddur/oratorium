@@ -73,9 +73,11 @@ export const SignIn = ({ seen, failed, done }: Props) => {
       )}
       <Said>{busy ? 'Waiting for you to finish in the sign-in window…' : ''}</Said>
       <Problem failure={failure} />
-      {ownWindow() ? null : (
-        <p class="foot bottom">Signing in happens in a small window that closes by itself.</p>
-      )}
+      <p class="foot bottom">
+        {ownWindow() ? null : 'Signing in happens in a small window that closes by itself. '}
+        By signing in you agree to the <a href="/terms">terms of use</a>. See also the{' '}
+        <a href="/privacy">privacy policy</a>.
+      </p>
     </Lone>
   )
 }

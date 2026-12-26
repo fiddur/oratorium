@@ -23,6 +23,11 @@ p{margin:0}
 label{display:flex;flex-direction:column;gap:6px;font-weight:600}
 input{font:inherit;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
 .foot{margin-top:auto;font-size:.8125rem;color:var(--quiet)}
+.foot a,.document a{color:var(--accent)}
+.document{max-width:720px}
+.document section{display:flex;flex-direction:column;gap:10px}
+.document h2{margin:0;font-size:1.1875rem;line-height:1.3}
+.document ul{margin:0;padding-left:1.25em;display:flex;flex-direction:column;gap:6px}
 `
 
 const APP_LINKS =
@@ -32,20 +37,21 @@ interface Extras {
   script?: '/auth/done.js' | '/push.js'
   onward?: string
   manifest?: boolean
+  document?: boolean
   language?: PushLanguage
 }
 
 export const shell = (
   title: string,
   body: Html,
-  { script, onward, manifest = false, language = 'en' }: Extras = {},
+  { script, onward, manifest = false, document = false, language = 'en' }: Extras = {},
 ): string =>
   html`<!doctype html>
     <html lang="${language}">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="robots" content="noindex" />
+        ${document ? '' : raw('<meta name="robots" content="noindex" />')}
         ${onward === undefined ? '' : html`<meta http-equiv="refresh" content="0;url=${onward}" />`}
         ${manifest ? raw(APP_LINKS) : ''}
         <title>${title}</title>
@@ -54,7 +60,7 @@ export const shell = (
         </style>
       </head>
       <body>
-        <main>
+        <main${document ? raw(' class="document"') : ''}>
           <div class="brand">Oratorium</div>
           ${body}
         </main>
@@ -97,7 +103,11 @@ export const loginPage = ({ state, site_name, host, providers }: LoginView): str
         </p>
         <p>Your email address is only shown to the person who runs this comment server.</p>
       </div>
-      <p class="foot">This window closes by itself when you are signed in.</p>`,
+      <p class="foot">
+        This window closes by itself when you are signed in. By signing in you agree to the
+        <a href="/terms" target="_blank">terms of use</a>. See also the
+        <a href="/privacy" target="_blank">privacy policy</a>.
+      </p>`,
   )
 
 export interface DoneView {

@@ -9,6 +9,7 @@ import type { Deps } from './deps.ts'
 import type { Connecting } from './routes/auth.ts'
 
 import { fail } from './http.ts'
+import { privacyPage, termsPage } from './legal.ts'
 import { demoPage } from './pages.ts'
 import { registerAdminRoutes } from './routes/admin.ts'
 import { awaitedIn, registerAuthRoutes } from './routes/auth.ts'
@@ -21,6 +22,9 @@ const read = (file: string): string | undefined => (existsSync(file) ? readFileS
 
 const ADMIN_POLICY =
   "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+const DOCUMENT_POLICY =
+  "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = {}) => {
   const { config } = deps
@@ -110,6 +114,19 @@ export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = 
       immutable: true,
       decorateReply: false,
     })
+  }
+
+  for (const [address, made] of [
+    ['/privacy', privacyPage(config)],
+    ['/terms', termsPage(config)],
+  ] as const) {
+    app.get(address, (_request, reply) =>
+      reply
+        .type('text/html; charset=utf-8')
+        .header('cache-control', 'public, max-age=300')
+        .header('content-security-policy', DOCUMENT_POLICY)
+        .send(made),
+    )
   }
 
   app.get('/', (_request, reply) => reply.redirect('/admin/'))

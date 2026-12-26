@@ -299,7 +299,7 @@ const signInLine = (t: Strings, signing: Shared['signing'], offered: number): st
 }
 
 const SignIn = ({ onCancel }: { onCancel: (() => void) | undefined }) => {
-  const { t, thread, signIn, signing } = useShared()
+  const { api, t, thread, signIn, signing } = useShared()
 
   return (
     <div class="signin">
@@ -319,6 +319,18 @@ const SignIn = ({ onCancel }: { onCancel: (() => void) | undefined }) => {
           </button>
         )}
       </div>
+      {thread.providers.length > 0 && (
+        <p class="quiet small">
+          {t.agree}{' '}
+          <a href={`${api.server}/terms`} target="_blank" rel="noopener">
+            {t.terms}
+          </a>
+          .{' '}
+          <a href={`${api.server}/privacy`} target="_blank" rel="noopener">
+            {t.privacy}
+          </a>
+        </p>
+      )}
     </div>
   )
 }

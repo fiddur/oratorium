@@ -141,6 +141,50 @@ was made on, and the queue and the admin pages only accept a sign-in made on the
 A person's name and picture are shown with their comments. Their email address is only shown to the
 admin.
 
+### Privacy policy and terms
+
+The server has a privacy policy at `/privacy` and terms of use at `/terms`, linked where people sign in.
+Google and Facebook ask for these addresses when you set up sign-in with them. Set `OPERATOR_NAME` and
+`OPERATOR_CONTACT` so the pages say who runs the server and how to reach you: people are told to write there
+to get a copy of their data or have their account removed. The pages describe what Oratorium itself does.
+Read them before you use them; they are not legal advice. They also promise what only you can keep: serve the
+site over HTTPS, and leave a provider's scopes at their default so no more is read than the policy says.
+
+There is no button for removing an account yet. Ask the person to disconnect any fediverse account first, find
+their ID in the `account` table, stop the container, make a backup, and run this with `sqlite3
+data/oratorium.sqlite`, with the ID in the second line. It empties the person's comments and keeps other people's
+replies. Do not delete the `account` row itself: that would take other people's replies with it.
+
+```sql
+CREATE TEMP TABLE gone (id TEXT);
+INSERT INTO gone VALUES ('THE-ACCOUNT-ID');
+SELECT 'images/' || id || CASE content_type WHEN 'image/svg+xml' THEN '.svg' ELSE '.webp' END
+  FROM image WHERE account_id IN (SELECT id FROM gone);
+BEGIN;
+DELETE FROM fedi_status WHERE comment_id IN (SELECT id FROM comment WHERE account_id IN (SELECT id FROM gone));
+UPDATE comment_version SET markdown = '', html = '', rating = NULL
+  WHERE comment_id IN (SELECT id FROM comment WHERE account_id IN (SELECT id FROM gone));
+UPDATE comment SET share = 0, removed_at = coalesce(removed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM image WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM identity WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM session WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM login WHERE account_id IN (SELECT id FROM gone) OR connect_account_id IN (SELECT id FROM gone);
+DELETE FROM site_owner WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM page_follow WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM push_choice WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM push_device WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM fedi_link WHERE account_id IN (SELECT id FROM gone);
+UPDATE account SET display_name = 'Removed', email = NULL, avatar_at = NULL, remote_url = NULL, role = 'user',
+  blocked_at = NULL, blocked_note = NULL, last_seen_at = NULL WHERE id IN (SELECT id FROM gone);
+COMMIT;
+VACUUM;
+```
+
+Then delete the picture files it listed and `avatars/THE-ACCOUNT-ID.webp`, and start the container again.
+The backup still holds what you removed, so delete it when all is well.
+Someone whose replies were read from the fediverse should delete them there first, or they may be read again.
+
 ### Notifications
 
 Signed-in people can get push notifications about comments. Oratorium sends them itself, so a site needs
@@ -273,17 +317,19 @@ person can still read and sign in but cannot write, edit or upload.
 
 ## Settings
 
-| Variable         | Default                 | Meaning                                                                                      |
-| ---------------- | ----------------------- | -------------------------------------------------------------------------------------------- |
-| `PUBLIC_URL`     | `http://localhost:3000` | The server's own address.                                                                    |
-| `DATA_DIR`       | `/data` in the image    | Where everything is stored.                                                                  |
-| `PORT`           | `3000`                  | Port to listen on.                                                                           |
-| `SMTP_URL`       | none                    | Mail server for notices to site owners.                                                      |
-| `MAIL_FROM`      | `no-reply@` your host   | Sender of those notices.                                                                     |
-| `IMAGE_QUOTA_MB` | `100`                   | Room for pictures per person.                                                                |
-| `SOURCE_URL`     | this repository         | Where the source link points.                                                                |
-| `DEV_LOGIN`      | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                |
-| `DEV_FEDIVERSE`  | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see Develop. |
+| Variable           | Default                 | Meaning                                                                                      |
+| ------------------ | ----------------------- | -------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`       | `http://localhost:3000` | The server's own address.                                                                    |
+| `DATA_DIR`         | `/data` in the image    | Where everything is stored.                                                                  |
+| `PORT`             | `3000`                  | Port to listen on.                                                                           |
+| `SMTP_URL`         | none                    | Mail server for notices to site owners.                                                      |
+| `MAIL_FROM`        | `no-reply@` your host   | Sender of those notices.                                                                     |
+| `IMAGE_QUOTA_MB`   | `100`                   | Room for pictures per person.                                                                |
+| `SOURCE_URL`       | this repository         | Where the source link points.                                                                |
+| `OPERATOR_NAME`    | none                    | Who runs the server, shown on `/privacy` and `/terms`.                                       |
+| `OPERATOR_CONTACT` | none                    | Email or web address for questions about those pages. Public.                                |
+| `DEV_LOGIN`        | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                |
+| `DEV_FEDIVERSE`    | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see Develop. |
 
 ## Develop
 

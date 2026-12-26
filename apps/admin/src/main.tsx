@@ -4,6 +4,7 @@ import { render } from 'preact'
 import { LocationProvider, Router, useLocation } from 'preact-iso'
 import { useEffect, useMemo, useState } from 'preact/hooks'
 
+import type { Api } from './api.ts'
 import type { Routed, Shared } from './shared.ts'
 
 import { dropToken, makeApi, tokenOf } from './api.ts'
@@ -11,6 +12,7 @@ import { relayPass } from './auth.ts'
 import './app.css'
 import { Comment } from './pages/comment.tsx'
 import { Comments } from './pages/comments.tsx'
+import { Notifications } from './pages/notifications.tsx'
 import { People } from './pages/people.tsx'
 import { Providers } from './pages/providers.tsx'
 import { Settings } from './pages/settings.tsx'
@@ -48,7 +50,7 @@ const isOn = (path: string, href: string): boolean =>
 const Side = ({ me, admin, owned, waiting, out }: Shared & { out: () => void }) => {
   const { path } = useLocation()
   const link = (href: string, label: string, badge = 0) => (
-    <a class="nav" href={href} aria-current={!admin || isOn(path, href) ? 'page' : undefined}>
+    <a class="nav" href={href} aria-current={isOn(path, href) ? 'page' : undefined}>
       {label}
       {badge === 0 ? null : (
         <span class="chip wait">
@@ -64,6 +66,7 @@ const Side = ({ me, admin, owned, waiting, out }: Shared & { out: () => void }) 
       <div class="brand">Oratorium</div>
       <nav aria-label={admin ? 'Admin' : 'Site owner'}>
         {link('/admin/', 'Comments', waiting)}
+        {link('/admin/notifications', 'Notifications')}
         {admin ? link('/admin/sites', 'Sites') : null}
         {admin ? link('/admin/providers', 'Sign-in providers') : null}
         {admin ? link('/admin/people', 'People') : null}
@@ -93,21 +96,35 @@ const Pages = (shared: Shared) =>
       <Providers path="/admin/providers/:id" {...shared} />
       <People path="/admin/people" {...shared} />
       <Settings path="/admin/settings" {...shared} />
+      <Notifications path="/admin/notifications" {...shared} />
       <Lost default />
     </Router>
   ) : (
     <Router>
       <Comment path="/admin/comments/:id" {...shared} />
+      <Notifications path="/admin/notifications" {...shared} />
       <Comments default {...shared} />
     </Router>
   )
+
+const Reader = ({ api, name, out }: { api: Api; name: string; out: () => void }) => (
+  <Lone wide>
+    <Notifications api={api} />
+    <p class="foot bottom">
+      Signed in as {name}.{' '}
+      <button type="button" class="link" onClick={out}>
+        Sign out
+      </button>
+    </p>
+  </Lone>
+)
 
 const Nothing = ({ name, out }: { name: string; out: () => void }) => (
   <Lone>
     <h1>Nothing for you here</h1>
     <p>
       You are signed in as {name}. This account can comment, but it does not look after any site on this
-      server.
+      server. You can still <a href="/admin/notifications">choose your notifications</a>.
     </p>
     <p>
       <button type="button" class="button" onClick={out}>
@@ -181,6 +198,7 @@ const App = () => {
       })
   }
 
+  if (!moderates && path === '/admin/notifications') return <Reader api={api} name={me.name} out={out} />
   if (!moderates) return <Nothing name={me.name} out={out} />
 
   const shared: Shared = {

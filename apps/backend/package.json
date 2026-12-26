@@ -22,12 +22,14 @@
     "marked": "^18.4.2",
     "nodemailer": "10.6.8",
     "sharp": "^0.35.0",
+    "web-push": "^4.0.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@types/jsdom": "^30",
     "@types/node": "^24",
     "@types/nodemailer": "^8",
+    "@types/web-push": "^3.6.4",
     "drizzle-kit": "1.0.0-rc.5-5935859",
     "vitest": "^5"
   }

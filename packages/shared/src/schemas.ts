@@ -8,6 +8,7 @@ import {
   NAME_UNSAFE,
   notifyModes,
   providerKinds,
+  pushLanguages,
   RESERVED_IDS,
   roles,
   SLUG_RE,
@@ -45,10 +46,17 @@ const originSchema = z
 
 const ratingSchema = z.number().int().min(1).max(5).nullable()
 
-export const commentInputSchema = z.object({
+const pageInputSchema = z.object({
   page_key: lineSchema(400).pipe(z.string().min(1)),
   page_url: z.url({ protocol: /^https?$/ }).max(2000),
   page_title: lineSchema(300).default(''),
+})
+
+export type PageInput = z.infer<typeof pageInputSchema>
+
+export const followInputSchema = pageInputSchema.extend({ following: z.boolean() })
+
+export const commentInputSchema = pageInputSchema.extend({
   parent_id: z.string().max(40).nullable().default(null),
   markdown: markdownSchema,
   rating: ratingSchema.default(null),
@@ -143,3 +151,25 @@ export const blockInputSchema = z.object({
 export type BlockInput = z.infer<typeof blockInputSchema>
 
 export const roleInputSchema = z.object({ role: z.enum(roles) })
+
+export const pushTicketSchema = z.object({
+  site_id: slugSchema.nullable().default(null),
+  language: z.enum(pushLanguages).default('en'),
+})
+
+const keySchema = (bytes: number) =>
+  z
+    .string()
+    .max(200)
+    .regex(/^[\w-]+$/)
+    .refine((value) => Math.floor((value.length * 3) / 4) === bytes)
+
+export const pushDeviceSchema = z.object({
+  ticket: z.string().min(20).max(200),
+  endpoint: z.url({ protocol: /^https$/ }).max(2000),
+  keys: z.object({ p256dh: keySchema(65), auth: keySchema(16) }),
+})
+
+export type PushDeviceInput = z.infer<typeof pushDeviceSchema>
+
+export const pushChoiceSchema = z.object({ replies: z.boolean(), pages: z.boolean(), sites: z.boolean() })

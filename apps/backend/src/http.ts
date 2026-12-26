@@ -28,6 +28,8 @@ export const textOf = (value: unknown): string | undefined =>
 export const bearerOf = (request: FastifyRequest): string | undefined =>
   /^Bearer\s+(.+)$/i.exec(request.headers.authorization ?? '')?.[1]
 
+export const tokenHashOf = (request: FastifyRequest): string => digestOf(bearerOf(request) ?? '')
+
 const resolved = new WeakMap<FastifyRequest, Signed | undefined>()
 
 export const signedOf = (request: FastifyRequest, deps: Deps): Signed | undefined => {

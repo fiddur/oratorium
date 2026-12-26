@@ -155,7 +155,9 @@ fediverse". That list is what Aurboda has to implement to work with it.
 - The widget is 19 kB with gzip (17 kB with brotli, the figure in the README); the first aim was
   about 10. Loading the editor only when someone
   starts writing would be the way down.
-- Commenters get no notice of replies.
+- Push notifications were delivered through Mozilla's real push service to a scripted receiver, and shown
+  in Chromium with a pretend subscription. No real phone has been used; the iPhone route (Home Screen,
+  then sign in there) rests on documentation.
 - The admin comment page does not show the thread around a comment or its history.
 
 Remarks from reviews that were left for later:

@@ -11,6 +11,7 @@ import { isUniqueViolation } from '../db/errors.ts'
 import { account, comment, commentVersion, fediApp, fediStatus, page, site } from '../db/schema.ts'
 import { newId } from '../tokens.ts'
 import { accountOf, nameOf } from './accounts.ts'
+import { announce } from './announce.ts'
 import { MAX_VERSIONS, trusted } from './comments.ts'
 import { storeAvatar } from './images.ts'
 import { plainHtml } from './markdown.ts'
@@ -362,6 +363,7 @@ const bring = async (
     { id, status, markdown, rating: null, author: { id: author.id, name: author.display_name } },
     () => allowed(root.site.id),
   )
+  void announce(deps, id)
 
   return 'brought'
 }

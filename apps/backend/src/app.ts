@@ -13,6 +13,7 @@ import { demoPage } from './pages.ts'
 import { registerAdminRoutes } from './routes/admin.ts'
 import { awaitedIn, registerAuthRoutes } from './routes/auth.ts'
 import { registerModerationRoutes } from './routes/moderation.ts'
+import { registerPushRoutes } from './routes/push.ts'
 import { registerThreadRoutes } from './routes/thread.ts'
 import { listSites } from './services/sites.ts'
 
@@ -85,6 +86,7 @@ export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = 
   const connecting: Connecting = new Map()
   registerAuthRoutes(app, deps, connecting)
   registerThreadRoutes(app, deps, awaitedIn(connecting))
+  registerPushRoutes(app, deps)
   registerModerationRoutes(app, deps)
   registerAdminRoutes(app, deps)
 

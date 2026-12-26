@@ -7,7 +7,7 @@ import type {
   Version,
   VersionInfo,
 } from '@oratorium/shared'
-import type { CommentEdit, CommentInput } from '@oratorium/shared/schemas'
+import type { CommentEdit, CommentInput, PageInput } from '@oratorium/shared/schemas'
 import type { SQL } from 'drizzle-orm'
 
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
@@ -216,7 +216,7 @@ export const threadOf = (
   return { comments, rating_summary: row.ratings ? summaryOf(shown) : null }
 }
 
-const ensurePage = (db: Reader, at: string, siteId: string, input: CommentInput): string => {
+export const ensurePage = (db: Reader, at: string, siteId: string, input: PageInput): string => {
   const known = pageOf(db, siteId, input.page_key)
   if (known !== undefined) return known.id
 
@@ -280,7 +280,7 @@ const single = (
       )
 }
 
-const onSite = ({ config }: Pick<Deps, 'config'>, row: SiteRow, url: string): boolean => {
+export const onSite = ({ config }: Pick<Deps, 'config'>, row: SiteRow, url: string): boolean => {
   const origin = new URL(url).origin
 
   return origin === config.origin || row.origins.includes(origin)

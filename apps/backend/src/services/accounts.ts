@@ -7,7 +7,7 @@ import type { Config } from '../config.ts'
 import type { Database } from '../db/client.ts'
 import type { Deps } from '../deps.ts'
 
-import { account, identity, session } from '../db/schema.ts'
+import { account, identity, pushDevice, session } from '../db/schema.ts'
 import { digestOf, mintToken, newId } from '../tokens.ts'
 import { fediverseOf } from './fediverse.ts'
 
@@ -80,9 +80,10 @@ export const signedFor = (
 }
 
 export const endSession = ({ db }: Deps, token: string): void => {
-  db.delete(session)
-    .where(eq(session.token_hash, digestOf(token)))
-    .run()
+  const token_hash = digestOf(token)
+
+  db.delete(pushDevice).where(eq(pushDevice.session_hash, token_hash)).run()
+  db.delete(session).where(eq(session.token_hash, token_hash)).run()
 }
 
 const UNSAFE = new RegExp(`[${NAME_UNSAFE}]+`, 'gu')

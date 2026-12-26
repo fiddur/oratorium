@@ -141,6 +141,15 @@ was made on, and the queue and the admin pages only accept a sign-in made on the
 A person's name and picture are shown with their comments. Their email address is only shown to the
 admin.
 
+### Privacy policy and terms
+
+The server has a privacy policy at `/privacy` and terms of use at `/terms`, linked where people sign in.
+Google and Facebook ask for these addresses when you set up sign-in with them. Set `OPERATOR_NAME` and
+`OPERATOR_CONTACT` so the pages say who runs the server and how to reach you: people are told to write there
+to get a copy of their data or have their account removed. The pages describe what Oratorium itself does.
+Read them before you use them; they are not legal advice. There is no button for removing an account yet, so
+such a request is done by hand in the database.
+
 ### Notifications
 
 Signed-in people can get push notifications about comments. Oratorium sends them itself, so a site needs
@@ -273,17 +282,19 @@ person can still read and sign in but cannot write, edit or upload.
 
 ## Settings
 
-| Variable         | Default                 | Meaning                                                                                      |
-| ---------------- | ----------------------- | -------------------------------------------------------------------------------------------- |
-| `PUBLIC_URL`     | `http://localhost:3000` | The server's own address.                                                                    |
-| `DATA_DIR`       | `/data` in the image    | Where everything is stored.                                                                  |
-| `PORT`           | `3000`                  | Port to listen on.                                                                           |
-| `SMTP_URL`       | none                    | Mail server for notices to site owners.                                                      |
-| `MAIL_FROM`      | `no-reply@` your host   | Sender of those notices.                                                                     |
-| `IMAGE_QUOTA_MB` | `100`                   | Room for pictures per person.                                                                |
-| `SOURCE_URL`     | this repository         | Where the source link points.                                                                |
-| `DEV_LOGIN`      | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                |
-| `DEV_FEDIVERSE`  | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see Develop. |
+| Variable           | Default                 | Meaning                                                                                      |
+| ------------------ | ----------------------- | -------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`       | `http://localhost:3000` | The server's own address.                                                                    |
+| `DATA_DIR`         | `/data` in the image    | Where everything is stored.                                                                  |
+| `PORT`             | `3000`                  | Port to listen on.                                                                           |
+| `SMTP_URL`         | none                    | Mail server for notices to site owners.                                                      |
+| `MAIL_FROM`        | `no-reply@` your host   | Sender of those notices.                                                                     |
+| `IMAGE_QUOTA_MB`   | `100`                   | Room for pictures per person.                                                                |
+| `SOURCE_URL`       | this repository         | Where the source link points.                                                                |
+| `OPERATOR_NAME`    | none                    | Who runs the server, shown on `/privacy` and `/terms`.                                       |
+| `OPERATOR_CONTACT` | none                    | Email or web address for questions about those pages. Public.                                |
+| `DEV_LOGIN`        | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                |
+| `DEV_FEDIVERSE`    | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see Develop. |
 
 ## Develop
 

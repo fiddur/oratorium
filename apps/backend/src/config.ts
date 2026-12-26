@@ -10,6 +10,7 @@ export interface Config {
   origin: string
   setup_token: string
   source_url: string
+  operator: { name: string | undefined; contact: string | undefined }
   embed_dist: string
   admin_dist: string
   dev_login: boolean
@@ -69,6 +70,7 @@ export const readConfig = (env: Env): Config => {
     origin: new URL(public_url).origin,
     setup_token: present(env.SETUP_TOKEN) ?? stored(data_dir, 'setup-token'),
     source_url: sourceOf(present(env.SOURCE_URL)),
+    operator: { name: present(env.OPERATOR_NAME), contact: present(env.OPERATOR_CONTACT) },
     embed_dist: path.resolve(env.EMBED_DIST ?? path.join(apps, 'embed', 'dist')),
     admin_dist: path.resolve(env.ADMIN_DIST ?? path.join(apps, 'admin', 'dist')),
     dev_login: env.DEV_LOGIN === '1',

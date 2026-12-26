@@ -55,7 +55,11 @@ const run = async () => {
   await button(page, 'Follow this page').waitFor()
   await snap(page, 'push-1-follow')
 
-  const [popup] = await Promise.all([page.waitForEvent('popup'), button(page, 'Follow this page').click()])
+  await button(page, 'Follow this page').click()
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    button(page, 'Turn on notifications on this device').click(),
+  ])
   await popup.locator('#allow').waitFor()
   await snap(popup, 'push-2-ask')
   await Promise.all([popup.waitForEvent('close'), popup.locator('#allow').click()])
@@ -125,6 +129,24 @@ const run = async () => {
     await small.evaluate(() => document.documentElement.scrollWidth > innerWidth),
     false,
   )
+
+  const app = await browser.newContext({ viewport: { width: 390, height: 800 } })
+  await app.addInitScript(() => {
+    const real = window.matchMedia.bind(window)
+    window.matchMedia = (query) =>
+      query === '(display-mode: standalone)' ? { ...real('all'), matches: true } : real(query)
+    window.open = () => {
+      throw new Error('an installed app has no second window')
+    }
+  })
+  const alone = await app.newPage()
+  alone.on('pageerror', (failure) => errors.push(String(failure)))
+  await alone.goto(`${base}/admin/notifications`)
+  await alone.locator('button.idp').first().click()
+  await alone.fill('input[name=name]', 'Reader')
+  await alone.click('button[type=submit]')
+  await alone.getByText('Signed in as Reader').waitFor()
+  expect('an installed app signs in in its own window', alone.url(), `${base}/admin/notifications`)
 
   expect('nothing was logged as an error', errors, [])
   await browser.close()

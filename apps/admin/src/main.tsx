@@ -7,8 +7,8 @@ import { useEffect, useMemo, useState } from 'preact/hooks'
 import type { Api } from './api.ts'
 import type { Routed, Shared } from './shared.ts'
 
-import { dropToken, makeApi, tokenOf } from './api.ts'
-import { relayPass } from './auth.ts'
+import { dropToken, keepToken, makeApi, tokenOf } from './api.ts'
+import { takePass } from './auth.ts'
 import './app.css'
 import { Comment } from './pages/comment.tsx'
 import { Comments } from './pages/comments.tsx'
@@ -20,8 +20,6 @@ import { Setup } from './pages/setup.tsx'
 import { SignIn } from './pages/signin.tsx'
 import { Sites } from './pages/sites.tsx'
 import { Lone, Problem } from './parts.tsx'
-
-relayPass()
 
 const plain = makeApi()
 
@@ -223,7 +221,11 @@ const App = () => {
 
 const root = document.querySelector('#app')
 
-if (root !== null) {
+const start = async (): Promise<void> => {
+  const session = await takePass()
+  if (session !== undefined) keepToken(session.token)
+  if (root === null) return
+
   render(
     <LocationProvider scope="/admin">
       <App />
@@ -231,3 +233,5 @@ if (root !== null) {
     root,
   )
 }
+
+void start()

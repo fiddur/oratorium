@@ -57,13 +57,34 @@ const passOf = (data: unknown): string | undefined =>
     ? data.oratorium
     : undefined
 
-export const relayPass = (): void => {
+const AWAY_KEY = 'oratorium-admin-away'
+
+const ownWindow = (): boolean => matchMedia('(display-mode: standalone)').matches
+
+const ticketAway = (state: string | undefined): string | undefined => {
+  const [ticket, kept] = localStorage.getItem(AWAY_KEY)?.split(' ') ?? []
+
+  return kept !== undefined && kept === state ? ticket : undefined
+}
+
+export const takePass = async (): Promise<Session | undefined> => {
   const pass = /^#oratorium-pass=([\w.-]+)$/.exec(location.hash)?.[1]
-  if (pass === undefined) return
+  if (pass === undefined) return undefined
 
   history.replaceState(null, '', location.pathname + location.search)
+  const [state, code = ''] = pass.split('.')
+  const ticket = ticketAway(state)
+  if (ticket !== undefined) {
+    localStorage.removeItem(AWAY_KEY)
+    const result = await claim(ticket, code)
+
+    return 'session' in result ? result.session : undefined
+  }
+
   localStorage.setItem(PASS_KEY, pass)
   window.close()
+
+  return undefined
 }
 
 type Answer = { code: string } | { failed: SignInFailure }
@@ -115,11 +136,28 @@ const passFor = (state: string, popup: Window, late: (code: string) => void): Pr
     addEventListener('storage', onStorage)
   })
 
+const startOf = (state: string, provider_id: string | undefined): string =>
+  provider_id === undefined
+    ? `/auth/login?state=${encodeURIComponent(state)}`
+    : `/auth/start/${encodeURIComponent(provider_id)}?state=${encodeURIComponent(state)}`
+
+const leaveFor = async (provider_id: string | undefined): Promise<SignInResult> => {
+  const made = await ticketFor(undefined)
+  if (made === undefined) return { failed: 'refused' }
+
+  localStorage.setItem(AWAY_KEY, `${made.ticket} ${made.state}`)
+  location.assign(startOf(made.state, provider_id))
+
+  return new Promise(() => undefined)
+}
+
 export const signIn = async ({
   provider_id,
   setup_token,
   late,
 }: SignInOptions = {}): Promise<SignInResult> => {
+  if (ownWindow() && setup_token === undefined) return leaveFor(provider_id)
+
   const popup = window.open('', 'oratorium-login', 'popup,width=460,height=640')
   if (popup === null) return { failed: 'popup' }
 
@@ -130,11 +168,7 @@ export const signIn = async ({
     return { failed: 'refused' }
   }
 
-  const state = encodeURIComponent(made.state)
-  popup.location.href =
-    provider_id === undefined
-      ? `/auth/login?state=${state}`
-      : `/auth/start/${encodeURIComponent(provider_id)}?state=${state}`
+  popup.location.href = startOf(made.state, provider_id)
 
   const answer = await passFor(made.state, popup, (code) => {
     void claim(made.ticket, code).then((result) => {

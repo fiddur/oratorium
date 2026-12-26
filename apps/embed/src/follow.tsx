@@ -45,20 +45,8 @@ export const Following = () => {
   }
 
   const start = async (): Promise<void> => {
-    const popup = follow.push_here ? null : window.open('', 'oratorium-push', 'popup,width=460,height=640')
-    const failed = !follow.following && (await set(true))
-    if (failed || follow.push_here) {
-      popup?.close()
-
-      return settle(failed)
-    }
-
-    if (popup === null) {
-      await reload()
-      setState('blocked')
-
-      return
-    }
+    const popup = window.open('', 'oratorium-push', 'popup,width=460,height=640')
+    if (popup === null) return setState('blocked')
 
     setState('waiting')
     addEventListener('focus', () => void reload(), { once: true })
@@ -68,7 +56,7 @@ export const Following = () => {
     }
   }
 
-  const stop = (): void => void set(false).then(settle)
+  const choose = (following: boolean): void => void set(following).then(settle)
 
   const silence = (): void =>
     void api
@@ -87,14 +75,12 @@ export const Following = () => {
       <span class="quiet" role="status">
         {said}
       </span>
-      {!(follow.following && follow.push_here) && (
+      <button class="lk" type="button" onClick={() => choose(!follow.following)}>
+        {follow.following ? t.unfollow : t.follow}
+      </button>
+      {follow.following && !follow.push_here && (
         <button class="lk" type="button" onClick={() => void start()}>
-          {follow.following ? t.push_on : t.follow}
-        </button>
-      )}
-      {follow.following && (
-        <button class="lk" type="button" onClick={stop}>
-          {t.unfollow}
+          {t.push_on}
         </button>
       )}
       {follow.push_here && (

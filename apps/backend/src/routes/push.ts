@@ -253,7 +253,9 @@ export const registerPushRoutes = (app: FastifyInstance, deps: Deps): void => {
     if (viewer === undefined) return fail(reply, 401, 'sign_in')
     if (!mayTest(viewer.id, now().getTime())) return fail(reply, 429, 'rate')
 
-    void testPush(deps, viewer.id)
+    void testPush(deps, viewer.id).catch((failure: unknown) =>
+      deps.warn(`Could not send a test notice: ${String(failure)}`),
+    )
 
     return reply.code(202).send({ ok: true })
   })

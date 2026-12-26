@@ -75,7 +75,8 @@ export const SignIn = ({ seen, failed, done }: Props) => {
       <Problem failure={failure} />
       <p class="foot bottom">
         {ownWindow() ? null : 'Signing in happens in a small window that closes by itself. '}
-        <a href="/privacy">Privacy policy</a> · <a href="/terms">Terms of use</a>
+        By signing in you agree to the <a href="/terms">terms of use</a>. See also the{' '}
+        <a href="/privacy">privacy policy</a>.
       </p>
     </Lone>
   )

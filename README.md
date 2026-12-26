@@ -147,8 +147,41 @@ The server has a privacy policy at `/privacy` and terms of use at `/terms`, link
 Google and Facebook ask for these addresses when you set up sign-in with them. Set `OPERATOR_NAME` and
 `OPERATOR_CONTACT` so the pages say who runs the server and how to reach you: people are told to write there
 to get a copy of their data or have their account removed. The pages describe what Oratorium itself does.
-Read them before you use them; they are not legal advice. There is no button for removing an account yet, so
-such a request is done by hand in the database.
+Read them before you use them; they are not legal advice. They also promise what only you can keep: serve the
+site over HTTPS, and leave a provider's scopes at their default so no more is read than the policy says.
+
+There is no button for removing an account yet. Ask the person to disconnect any fediverse account first, find
+their ID in the `account` table, stop the container, make a backup, and run this with `sqlite3
+data/oratorium.sqlite`, with the ID in the second line. It empties the person's comments and keeps other people's
+replies. Do not delete the `account` row itself: that would take other people's replies with it.
+
+```sql
+CREATE TEMP TABLE gone (id TEXT);
+INSERT INTO gone VALUES ('THE-ACCOUNT-ID');
+SELECT 'images/' || id || CASE content_type WHEN 'image/svg+xml' THEN '.svg' ELSE '.webp' END
+  FROM image WHERE account_id IN (SELECT id FROM gone);
+BEGIN;
+DELETE FROM fedi_status WHERE comment_id IN (SELECT id FROM comment WHERE account_id IN (SELECT id FROM gone));
+UPDATE comment_version SET markdown = '', html = '', rating = NULL
+  WHERE comment_id IN (SELECT id FROM comment WHERE account_id IN (SELECT id FROM gone));
+UPDATE comment SET share = 0, removed_at = coalesce(removed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM image WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM identity WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM session WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM login WHERE account_id IN (SELECT id FROM gone) OR connect_account_id IN (SELECT id FROM gone);
+DELETE FROM site_owner WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM page_follow WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM push_choice WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM push_device WHERE account_id IN (SELECT id FROM gone);
+DELETE FROM fedi_link WHERE account_id IN (SELECT id FROM gone);
+UPDATE account SET display_name = 'Removed', email = NULL, avatar_at = NULL, remote_url = NULL, role = 'user',
+  blocked_at = NULL, blocked_note = NULL, last_seen_at = NULL WHERE id IN (SELECT id FROM gone);
+COMMIT;
+```
+
+Then delete the picture files it listed and `avatars/THE-ACCOUNT-ID.webp`, and start the container again.
+Someone whose replies were read from the fediverse should delete them there first, or they may be read again.
 
 ### Notifications
 

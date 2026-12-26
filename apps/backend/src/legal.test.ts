@@ -32,4 +32,18 @@ describe.each(['/privacy', '/terms'])('%s', (url) => {
     expect(body).not.toContain('undefined')
     expect(body).not.toContain('noindex')
   })
+
+  test('runs no scripts and cannot be framed', async () => {
+    const { headers } = await testApp().app.inject({ url })
+
+    expect(headers['content-security-policy']).toContain("default-src 'none'")
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'none'")
+  })
+})
+
+test('the policy only promises encryption when the address is HTTPS', async () => {
+  const promise = 'Connections to the server are encrypted.'
+
+  expect(await read('/privacy')).toContain(promise)
+  expect(await read('/privacy', { PUBLIC_URL: 'http://localhost:3000' })).not.toContain(promise)
 })

@@ -76,7 +76,7 @@ export const privacyPage = (config: Needs): string =>
           </li>
         </ul>
         <p>
-          This is all that is read from your Google account. It is used only to run the comments: to sign you
+          This is all that is kept from your Google account. It is used only to run the comments: to sign you
           in, to show who wrote what, and to deal with abuse. It is never sold, never used for advertising and
           never used to train AI models. The access that Google gives during sign-in is used once, to read
           these details, and is not kept.
@@ -89,7 +89,7 @@ export const privacyPage = (config: Needs): string =>
             Your comments, with any stars and pictures you add, and which page they are on. Earlier versions
             of an edited comment are kept, and readers can open them.
           </li>
-          <li>When your account was made and when you last signed in.</li>
+          <li>When your account was made, when you last signed in, with which service and on which site.</li>
           <li>The pages you follow, and which notifications you want.</li>
           <li>
             If you turn on notifications: the address your browser gives for them, and the kind of browser and
@@ -97,7 +97,7 @@ export const privacyPage = (config: Needs): string =>
           </li>
           <li>
             If you connect a Mastodon or other fediverse account: its name, its address and the permission to
-            post from it.
+            post from it. Signing in with such an account connects it too.
           </li>
           <li>If you are blocked: when, and the administrator’s note about why.</li>
         </ul>
@@ -109,10 +109,11 @@ export const privacyPage = (config: Needs): string =>
       <section>
         <h2>Replies from the fediverse</h2>
         <p>
-          When someone posts their comment from a fediverse account, public replies to that post are copied
-          here and shown under the comment, with the writer’s name, picture and a link to their profile. A
-          reply that is deleted where it was written is removed here too, for as long as the post is followed,
-          which is up to half a year. After that, ask the operator.
+          When someone posts their comment from a fediverse account, replies to that post that anyone can read
+          are copied here and shown under the comment, with the writer’s name, picture and a link to their
+          profile. If such a reply is edited, readers can open the earlier version. A reply that is deleted
+          where it was written is removed here too, for as long as the post is followed, which is up to half a
+          year. After that, or to have the name and picture removed as well, ask the operator.
         </p>
       </section>
       <section>
@@ -127,7 +128,10 @@ export const privacyPage = (config: Needs): string =>
             notification.
           </li>
           <li>
-            Your fediverse server, and those it passes posts on to: comments you choose to post there too.
+            Your fediverse server, everyone who reads it and the servers it passes posts on to: comments you
+            also post from a connected account, with the stars, the page’s address and the site’s hashtags.
+            The box for this under the comment field is ticked from the start; untick it to keep a comment on
+            the page only.
           </li>
           <li>
             The makers of browsers, such as Google, Apple and Mozilla: they deliver notifications. The text is
@@ -145,7 +149,8 @@ export const privacyPage = (config: Needs): string =>
         <ul>
           <li>
             Comments are kept until you delete them. Deleting one removes its text and its earlier versions at
-            once. If others have replied, an empty “removed” mark stays in its place.
+            once, and also the post made from it if that fediverse account is still connected. If others have
+            replied, an empty “removed” mark stays in its place.
           </li>
           <li>
             Pictures go when the comment they are in is deleted. A picture you uploaded but never used in a
@@ -166,24 +171,25 @@ export const privacyPage = (config: Needs): string =>
       <section>
         <h2>How it is protected</h2>
         <p>
-          Connections to the server are encrypted. Only the operator can reach the stored data, and your
-          sign-ins are stored in a form that cannot be used to sign in as you.
+          ${config.public_url.startsWith('https:') && 'Connections to the server are encrypted.'} Only the
+          operator has access to the server and its database, and your sign-ins are stored in a form that
+          cannot be used to sign in as you.
         </p>
       </section>
       <section>
         <h2>Your rights</h2>
         <p>
           You can change your name and edit or delete your comments yourself. Ask the operator if you want a
-          copy of what is saved about you, want something corrected, or want your account and everything in it
-          removed. You can also object to how your details are used. You can take back Oratorium’s access in
-          your Google account’s settings at any time.
+          copy of what is saved about you, want something corrected, or want your account and what you have
+          written removed. You can also object to how your details are used. You can take back Oratorium’s
+          access in your Google account’s settings at any time.
         </p>
         <p>
           In terms of the EU’s data protection law (GDPR), your details are handled to give you the service
           you asked for, and because the operator has a legitimate interest in keeping the comments working
-          and free from abuse. Notifications and posting to the fediverse happen only with your consent. If
-          you think your details are handled wrongly, you can complain to the data protection authority where
-          you live.
+          and free from abuse. Notifications are sent only if you turn them on, and you can turn them off
+          again. If you think your details are handled wrongly, you can complain to the data protection
+          authority where you live.
         </p>
       </section>
       <section>
@@ -219,8 +225,8 @@ export const termsPage = (config: Needs): string =>
         <h2>What you write</h2>
         <p>
           Your comments and pictures stay yours. You let the operator store them and show them on the page
-          where you wrote them, and in notices about them, until you delete them. If you choose to post a
-          comment from your fediverse account, it is also published there, under that server’s rules.
+          where you wrote them, and in notices about them, until you delete them. A comment you also post from
+          your fediverse account is published there too, under that server’s rules.
         </p>
         <p>Only post what you have the right to post. Do not post anything that:</p>
         <ul>

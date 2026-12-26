@@ -482,6 +482,7 @@ export const removeComment = (
       .set({ markdown: '', html: '', rating: null })
       .where(eq(commentVersion.comment_id, context.comment.id))
       .run()
+    tx.delete(fediStatus).where(eq(fediStatus.comment_id, context.comment.id)).run()
   })
   releaseImages(
     deps,

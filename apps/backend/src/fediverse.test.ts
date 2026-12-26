@@ -590,6 +590,20 @@ describe('posting from the person’s own account', () => {
     await sent(0)
   })
 
+  test('no copy of a posted comment is left when it is deleted after disconnecting', async () => {
+    const { app, signIn, post, sent, deps } = await setup()
+    const anna = await signIn('anna')
+    const bo = await signIn('bo')
+    const made = (await post(anna, 'First words')).json<Comment>()
+    await sent(1)
+    await post(bo, 'An answer', { parent_id: made.id, share: false })
+
+    await app.inject({ method: 'DELETE', url: '/api/me/fediverse', headers: anna.headers })
+    await app.inject({ method: 'DELETE', url: `/api/comments/${made.id}`, headers: anna.headers })
+
+    expect(deps.db.select().from(fediStatus).all()).toHaveLength(0)
+  })
+
   test('a held comment goes out when it is approved, not before', async () => {
     const { app, fedi, admin, signIn, post, sent } = await setup({ moderation: 'all' })
     const anna = await signIn('anna')

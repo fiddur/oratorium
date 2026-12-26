@@ -113,7 +113,8 @@ export const privacyPage = (config: Needs): string =>
           are copied here and shown under the comment, with the writer’s name, picture and a link to their
           profile. If such a reply is edited, readers can open the earlier version. A reply that is deleted
           where it was written is removed here too, for as long as the post is followed, which is up to half a
-          year. After that, or to have the name and picture removed as well, ask the operator.
+          year and ends if the comment is deleted. After that, or to have the name and picture removed as
+          well, ask the operator.
         </p>
       </section>
       <section>

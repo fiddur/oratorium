@@ -178,9 +178,11 @@ DELETE FROM fedi_link WHERE account_id IN (SELECT id FROM gone);
 UPDATE account SET display_name = 'Removed', email = NULL, avatar_at = NULL, remote_url = NULL, role = 'user',
   blocked_at = NULL, blocked_note = NULL, last_seen_at = NULL WHERE id IN (SELECT id FROM gone);
 COMMIT;
+VACUUM;
 ```
 
 Then delete the picture files it listed and `avatars/THE-ACCOUNT-ID.webp`, and start the container again.
+The backup still holds what you removed, so delete it when all is well.
 Someone whose replies were read from the fediverse should delete them there first, or they may be read again.
 
 ### Notifications

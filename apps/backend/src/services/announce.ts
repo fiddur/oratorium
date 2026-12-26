@@ -1,4 +1,4 @@
-import type { PushLanguage } from '@oratorium/shared'
+import type { PushChoice, PushLanguage } from '@oratorium/shared'
 
 import { and, eq, isNull, or, sql } from 'drizzle-orm'
 
@@ -14,7 +14,7 @@ import { contextOf, ownerIds } from './comments.ts'
 import { followersOf } from './follow.ts'
 import { excerptOf } from './markdown.ts'
 import { createPace } from './pace.ts'
-import { choiceOf, liveSession, sendPush } from './push.ts'
+import { choiceOf, deviceKept, liveSession, sendPush } from './push.ts'
 
 type Kind = 'held' | 'reply' | 'comment'
 
@@ -64,22 +64,28 @@ const threadAround = (db: Database, { comment: { parent_id } }: Context): Thread
   }
 }
 
-const kindsFor = (db: Database, context: Context, tell_owners: boolean) => {
-  const owners = tell_owners ? ownerIds(db, context.site.id) : new Set<string>()
+const kindsFor = (db: Database, context: Context, approving: boolean) => {
+  const owners = ownerIds(db, context.site.id)
   const { asker, writers } = threadAround(db, context)
   const { following, left } = followersOf(db, context.page.id)
+
+  const kindOf = (choice: PushChoice, owns: boolean, answered: boolean, follows: boolean) => {
+    const told_as_owner = owns && choice.sites
+    if (context.comment.status === 'pending') return told_as_owner ? 'held' : undefined
+    if (approving && told_as_owner) return undefined
+    if (choice.replies && answered) return 'reply'
+
+    return told_as_owner || (choice.pages && follows) ? 'comment' : undefined
+  }
 
   return (accountId: string): Kind | undefined => {
     const owns = owners.has(accountId)
     const answered = accountId === asker || (writers.has(accountId) && !left.has(accountId))
     const follows = following.has(accountId)
-    if (!owns && !answered && !follows) return undefined
 
-    const choice = choiceOf({ db }, accountId)
-    if (context.comment.status === 'pending') return owns && choice.sites ? 'held' : undefined
-    if (choice.replies && answered) return 'reply'
-
-    return (owns && choice.sites) || (choice.pages && follows) ? 'comment' : undefined
+    return owns || answered || follows
+      ? kindOf(choiceOf({ db }, accountId), owns, answered, follows)
+      : undefined
   }
 }
 
@@ -153,13 +159,18 @@ const tell = async (deps: Deps, commentId: string, approvedBy: string | undefine
     db.update(comment).set({ announced_at: at.toISOString() }).where(eq(comment.id, commentId)).run()
   }
 
-  const kindFor = kindsFor(db, context, approvedBy === undefined)
+  const kindFor = kindsFor(db, context, approvedBy !== undefined)
   const author = accountOf(db, account_id)
   const write = writerOf(deps, context, author)
   const quiet = selvesOf(db, author)
   const kinds = new Map<string, Kind | undefined>()
   const told = new Set<string>()
   const sending: Promise<void>[] = []
+  const stands = (): boolean => {
+    const row = db.select().from(comment).where(eq(comment.id, commentId)).get()
+
+    return row?.status === status && row.removed_at === null
+  }
 
   for (const device of devicesFor(deps, context.site.id)) {
     const who = device.account_id
@@ -173,7 +184,9 @@ const tell = async (deps: Deps, commentId: string, approvedBy: string | undefine
     if (kind === undefined || told.has(device.endpoint)) continue
 
     told.add(device.endpoint)
-    sending.push(sendPush(deps, device, write(kind, device.language)))
+    sending.push(
+      sendPush(deps, device, write(kind, device.language), () => deviceKept(deps, device) && stands()),
+    )
   }
 
   await Promise.all(sending)

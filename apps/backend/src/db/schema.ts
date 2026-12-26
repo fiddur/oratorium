@@ -282,6 +282,7 @@ export const pushDevice = sqliteTable(
     language: text('language', { enum: pushLanguages }).notNull(),
     label: text('label').notNull(),
     failing_since: text('failing_since'),
+    failures: integer('failures').notNull().default(0),
     created_at: text('created_at').notNull(),
   },
   (table) => [

@@ -27,6 +27,8 @@ const PAUSES_MS = [2000, 15_000]
 
 const MOST_DEVICES = 10
 
+const GIVE_UP_AFTER = 5
+
 const GIVE_UP_AFTER_MS = 3 * 86_400_000
 
 const HOME = 'https://github.com/fiddur/oratorium'
@@ -244,31 +246,46 @@ const noteFailure = (deps: Deps, device: DeviceRow, reason: string): void => {
   const { db, now, warn } = deps
   const { hostname } = new URL(device.endpoint)
   const at = now()
-  const since =
-    db.select().from(pushDevice).where(eq(pushDevice.id, device.id)).get()?.failing_since ?? undefined
   warn(`Could not send a push notice through ${hostname}: ${reason}`)
 
-  if (since !== undefined && Date.parse(since) < at.getTime() - GIVE_UP_AFTER_MS) forget(deps, device)
-  else if (since === undefined) {
-    db.update(pushDevice).set({ failing_since: at.toISOString() }).where(eq(pushDevice.id, device.id)).run()
+  const found = db.select().from(pushDevice).where(eq(pushDevice.id, device.id)).get()
+  if (found === undefined) return
+
+  const failing_since = found.failing_since ?? at.toISOString()
+  const failures = found.failures + 1
+  if (failures >= GIVE_UP_AFTER && Date.parse(failing_since) < at.getTime() - GIVE_UP_AFTER_MS) {
+    return forget(deps, device)
   }
+
+  db.update(pushDevice).set({ failing_since, failures }).where(eq(pushDevice.endpoint, device.endpoint)).run()
 }
 
-const deliver = async (deps: Deps, device: DeviceRow, message: PushMessage): Promise<void> => {
+export const deviceKept = ({ db }: Pick<Deps, 'db'>, { id }: DeviceRow): boolean =>
+  db.select({ id: pushDevice.id }).from(pushDevice).where(eq(pushDevice.id, id)).get() !== undefined
+
+const deliver = async (
+  deps: Deps,
+  device: DeviceRow,
+  message: PushMessage,
+  wanted: () => boolean,
+): Promise<void> => {
   const { hostname } = new URL(device.endpoint)
   let last = 'no answer'
 
   for (const pause of [0, ...PAUSES_MS]) {
     if (pause > 0) await deps.wait(pause)
 
-    const status = await inTurn([device.account_id, hostname], () => attempt(deps, device, message))
-    if (status === 'full') return deps.warn('Too many push notices are waiting; one was dropped.')
+    const status = await inTurn([device.account_id, hostname], async () =>
+      wanted() ? attempt(deps, device, message) : 'unwanted',
+    )
+    if (status === 'full') deps.warn('Too many push notices are waiting; one was dropped.')
+    if (typeof status !== 'number') return
     if (status === 404 || status === 410) return forget(deps, device)
     if (status >= 200 && status < 300) {
       deps.db
         .update(pushDevice)
-        .set({ failing_since: null })
-        .where(and(eq(pushDevice.id, device.id), isNotNull(pushDevice.failing_since)))
+        .set({ failing_since: null, failures: 0 })
+        .where(and(eq(pushDevice.endpoint, device.endpoint), isNotNull(pushDevice.failing_since)))
         .run()
 
       return
@@ -281,9 +298,14 @@ const deliver = async (deps: Deps, device: DeviceRow, message: PushMessage): Pro
   noteFailure(deps, device, last)
 }
 
-export const sendPush = async (deps: Deps, device: DeviceRow, message: PushMessage): Promise<void> => {
+export const sendPush = async (
+  deps: Deps,
+  device: DeviceRow,
+  message: PushMessage,
+  wanted: () => boolean = () => deviceKept(deps, device),
+): Promise<void> => {
   try {
-    await deliver(deps, device, message)
+    await deliver(deps, device, message, wanted)
   } catch (failure) {
     deps.warn(`Could not send a push notice: ${String(failure)}`)
   }
@@ -342,18 +364,30 @@ export const endLapsed = async (deps: Deps): Promise<void> => {
       db
         .select({ id: pushDevice.id })
         .from(pushDevice)
-        .where(eq(pushDevice.endpoint, device.endpoint))
+        .where(
+          and(
+            eq(pushDevice.endpoint, device.endpoint),
+            device.site_id === null
+              ? isNull(pushDevice.site_id)
+              : or(isNull(pushDevice.site_id), eq(pushDevice.site_id, device.site_id)),
+          ),
+        )
         .get() === undefined,
   )
 
   await Promise.all(
     silent.map(({ device, name, origins }) =>
-      sendPush(deps, device, {
-        title: name ?? 'Oratorium',
-        body: OWN_TEXTS[device.language].lapsed,
-        url: origins?.[0] ?? `${config.public_url}/admin/notifications`,
-        tag: 'lapsed',
-      }),
+      sendPush(
+        deps,
+        device,
+        {
+          title: name ?? 'Oratorium',
+          body: OWN_TEXTS[device.language].lapsed,
+          url: origins?.[0] ?? `${config.public_url}/admin/notifications`,
+          tag: 'lapsed',
+        },
+        () => true,
+      ),
     ),
   )
 }

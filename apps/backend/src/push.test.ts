@@ -25,10 +25,10 @@ const sessionOf = ({ db }: Deps, accountId: string) => ({
   hash: db.select().from(session).where(eq(session.account_id, accountId)).get()?.token_hash ?? '',
 })
 
-const setup = (moderation: 'open' | 'first' | 'all' = 'open') => {
+const setup = (moderation: 'open' | 'first' | 'all' = 'open', overrides: Partial<Deps> = {}) => {
   const service = pretendPushService()
   const warnings: string[] = []
-  const made = testApp({ fetch: service.fetch, warn: (message) => warnings.push(message) })
+  const made = testApp({ fetch: service.fetch, warn: (message) => warnings.push(message), ...overrides })
   const { app, deps, person } = made
   for (const id of ['blog', 'other']) {
     deps.db
@@ -490,12 +490,40 @@ describe('turning notifications on and off', () => {
     const [anna, bo] = [person('Anna'), person('Bo')]
     const { endpoint } = await turnOn(anna, 'anna')
     await follow(anna)
-    service.answers.set(endpoint, [403, 403])
-    await post(bo, 'One')
-    expect((await thread(anna)).follow?.push_here).toBe(true)
+    const fail = async (times: number) => {
+      service.answers.set(
+        endpoint,
+        Array.from({ length: times }, () => 403),
+      )
+      for (let index = 0; index < times; index += 1) await post(bo, `Number ${index}`)
+    }
+    const on = async () => (await thread(anna)).follow?.push_here
+
+    await fail(1)
     clock.at += 4 * 86_400_000
-    await post(bo, 'Two')
-    expect((await thread(anna)).follow?.push_here).toBe(false)
+    await fail(1)
+    expect(await on()).toBe(true)
+    await fail(3)
+    expect(await on()).toBe(false)
+  })
+
+  test('a notice waiting to be retried is dropped when the comment is hidden', async () => {
+    const waits: (() => void)[] = []
+    const { person, turnOn, post, follow, status, own, service, settled, told } = setup('open', {
+      wait: () => new Promise((resolve) => waits.push(resolve)),
+    })
+    const [owner, anna, bo] = [person('Owner'), person('Anna'), person('Bo')]
+    own(owner)
+    const { endpoint } = await turnOn(anna, 'anna')
+    await follow(anna)
+    service.answers.set(endpoint, [503])
+    const made = await post(bo, 'Rude')
+    expect(waits).toHaveLength(1)
+    await status(owner, made.id, 'hidden')
+    waits[0]?.()
+    await settled()
+
+    expect(told()).toEqual([])
   })
 
   test('devices that never answer hold up nobody else', async () => {

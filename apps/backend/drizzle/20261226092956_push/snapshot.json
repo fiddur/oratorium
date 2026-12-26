@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "0045eeba-d2aa-42c9-80be-a87d5fa30f5f",
+  "id": "5fd0d3d5-4b7e-445d-be02-56766afb348f",
   "prevIds": ["3b14c3df-3cb2-4ca0-a8dc-71f19b81d323"],
   "ddl": [
     {
@@ -1219,6 +1219,16 @@
       "default": null,
       "generated": null,
       "name": "failing_since",
+      "entityType": "columns",
+      "table": "push_device"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "failures",
       "entityType": "columns",
       "table": "push_device"
     },

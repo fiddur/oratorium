@@ -97,12 +97,17 @@ export const createLanes = ({ all, each, waiting: mostWaiting, waiting_each }: L
     total < all && keys.every((key, index) => (busy.get(key) ?? 0) < (each[index] ?? all))
 
   const next = (): void => {
-    const index = waiting.findIndex((one) => free(one.keys))
-    const [chosen] = index === -1 ? [] : waiting.splice(index, 1)
-    if (chosen === undefined) return
+    for (let index = 0; index < waiting.length && total < all;) {
+      const one = waiting[index]
+      if (one === undefined || !free(one.keys)) {
+        index += 1
+        continue
+      }
 
-    count(chosen.keys, 1)
-    chosen.go()
+      waiting.splice(index, 1)
+      count(one.keys, 1)
+      one.go()
+    }
   }
 
   return async <Result>(names: string[], work: () => Promise<Result>): Promise<Result | 'full'> => {

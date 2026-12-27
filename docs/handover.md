@@ -137,8 +137,7 @@ what Oratorium and Aurboda would each need, Webmention, and the order of work. I
 - **Later step, not started:** a site or page actor with an inbox, Webmention, a "reply from my
   server" button for people who do not want to sign in.
 
-What a server must answer for the built step is listed in the README under "Mastodon and the
-fediverse". That list is what Aurboda has to implement to work with it.
+What a server must answer for the built step is listed in `docs/fediverse.md`. That list is what Aurboda has to implement to work with it.
 
 ## Not tried, and known gaps
 
@@ -149,7 +148,7 @@ fediverse". That list is what Aurboda has to implement to work with it.
   for the same app and account, the `client_credentials` check of an app registration, and the
   limit of 60 replies listed without a token.
 - Real Google and Facebook sign-in are untried; sign-in ran against a stand-in provider.
-- The Ghost snippet in the README is untried on a real Ghost site, and byggvir has no setting for
+- The Ghost snippet in `docs/embedding.md` is untried on a real Ghost site, and byggvir has no setting for
   the widget yet.
 - Access tokens for connected fediverse accounts are stored in the database as they are.
 - The widget is 19 kB with gzip (17 kB with brotli, the figure in the README); the first aim was

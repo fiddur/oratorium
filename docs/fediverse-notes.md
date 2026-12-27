@@ -127,7 +127,7 @@ No fediverse-wide search finds posts by the link they contain, so fetching canno
 
 Oratorium signs people in at their own Mastodon-compatible server, posts a comment from their account when they leave the box ticked, and reads replies back by asking that server. It is not a fediverse server and holds no actor.
 
-The code came in with pull request [fiddur/oratorium#37](https://github.com/fiddur/oratorium/pull/37), merged into `develop`. The README there has the same description for people who run a server.
+The code came in with pull request [fiddur/oratorium#37](https://github.com/fiddur/oratorium/pull/37), merged into `develop`. `docs/fediverse.md` has the same description for people who run a server.
 
 | Part                       | How it works                                                                                                                                                                                                                                                                                                                                                                  |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -136,11 +136,15 @@ export const registerAdminRoutes = (app: FastifyInstance, deps: Deps): void => {
 
       const { email } = admin
       const problem = await deps
-        .send_mail(server, {
-          to: [email],
-          subject: 'Test from Oratorium',
-          text: `Email from ${config.public_url} works. Site owners get the notices chosen for each site.`,
-        })
+        .send_mail(
+          server,
+          {
+            to: [email],
+            subject: 'Test from Oratorium',
+            text: `Email from ${config.public_url} works. Site owners get the notices chosen for each site.`,
+          },
+          { hurry: true },
+        )
         .then(
           () => null,
           (failure: unknown) => (failure instanceof Error ? failure.message : String(failure)),

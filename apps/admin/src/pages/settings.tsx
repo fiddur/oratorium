@@ -114,6 +114,7 @@ interface MailDraft {
   host: string
   port: string
   security: MailSecurity
+  check_certificate: boolean
   user: string
   password: string
   from_name: string
@@ -124,6 +125,7 @@ const mailDraftOf = (mail: MailSettings): MailDraft => ({
   host: mail.host,
   port: String(mail.port),
   security: mail.security,
+  check_certificate: mail.check_certificate,
   user: mail.user,
   password: '',
   from_name: mail.from_name,
@@ -141,6 +143,7 @@ const mailBodyOf = ({ port, password, ...rest }: MailDraft) => ({
 const MAIL_SPECIAL = {
   invalid: 'Something is not right. Check the server name, the port and the sender’s address.',
   password: 'Enter the password. It has to be entered again when the mail server changes.',
+  user: 'Enter the user name that the password belongs to.',
   mail_off: 'There is no mail server to send with. Fill it in and save first.',
   no_email: 'Your account has no email address to send a test to. Sign in with a provider that shares one.',
 }
@@ -214,6 +217,23 @@ const MailServerFields = ({ draft, set, mail }: MailPartProps) => {
           />
         </div>
       </div>
+      {draft.security === 'none' ? null : (
+        <div class="f">
+          <label class="option">
+            <input
+              type="checkbox"
+              aria-describedby="m-certificate-help"
+              checked={draft.check_certificate}
+              onChange={(event) => set({ check_certificate: event.currentTarget.checked })}
+            />
+            Check the mail server’s certificate
+          </label>
+          <small id="m-certificate-help">
+            Untick only for a mail server of your own with a certificate it made itself. Without the check,
+            someone in between could read the email and the password.
+          </small>
+        </div>
+      )}
       <div class="pair">
         <div class="f">
           <label for="m-user">User name</label>

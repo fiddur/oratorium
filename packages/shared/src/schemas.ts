@@ -173,6 +173,7 @@ export const mailInputSchema = z.object({
     .pipe(z.union([z.literal(''), z.string().regex(HOST_RE), z.ipv6()])),
   port: z.number().int().min(1).max(65_535),
   security: z.enum(mailSecurities),
+  check_certificate: z.boolean().default(true),
   user: z.string().trim().max(300),
   password: z.string().max(500).optional(),
   from_name: lineSchema(80),

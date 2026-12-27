@@ -90,8 +90,8 @@ The password cannot be read back in the admin, and has to be entered again when 
 changes. It is stored readable in the database, because the mail server asks for it as it is.
 
 Earlier versions read `SMTP_URL` and `MAIL_FROM` from the environment. If they are still there at the first
-start after the update, they are copied into **Settings** once; the log says so. After that they are not
-read, and you can remove them.
+start after the update, they are copied into **Settings** once; the log says so, and names any options in
+the address that **Settings** has no place for. After that they are not read, and you can remove them.
 
 ## What it stores, and where
 

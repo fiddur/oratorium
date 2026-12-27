@@ -14,6 +14,7 @@ export interface MailServer {
   host: string
   port: number
   security: MailSecurity
+  check_certificate: boolean
   user: string
   password: string
   from: { name: string; address: string }
@@ -26,7 +27,7 @@ export interface Deps {
   fetch: typeof fetch
   public_host: (hostname: string) => Promise<boolean>
   sandbox: Sandbox
-  send_mail: (server: MailServer, mail: Mail) => Promise<void>
+  send_mail: (server: MailServer, mail: Mail, options?: { hurry: boolean }) => Promise<void>
   warn: (message: string) => void
   wait: (ms: number) => Promise<void>
 }

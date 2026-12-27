@@ -51,6 +51,7 @@ const keptMail = (deps: Pick<Deps, 'db'>): KeptMail | undefined => {
     host,
     port: Number(kept.get('smtp_port') ?? MAIL_PORTS[security]),
     security,
+    check_certificate: kept.get('smtp_check_certificate') !== 'no',
     user: kept.get('smtp_user') ?? '',
     password: kept.get('smtp_password') ?? '',
     from_name: kept.get('mail_from_name') ?? '',
@@ -63,6 +64,7 @@ export const keepMail = (deps: Pick<Deps, 'db'>, mail: KeptMail): void =>
     smtp_host: mail.host,
     smtp_port: String(mail.port),
     smtp_security: mail.security,
+    smtp_check_certificate: mail.check_certificate ? 'yes' : 'no',
     smtp_user: mail.user,
     smtp_password: mail.password,
     mail_from_name: mail.from_name,
@@ -76,39 +78,39 @@ const usualFrom = ({ config }: Pick<Deps, 'config'>): MailServer['from'] => ({
   address: `no-reply@${new URL(config.public_url).hostname}`,
 })
 
-export const mailOf = (deps: Needs): MailSettings => {
-  const kept = keptMail(deps)
+const UNSET: KeptMail = {
+  host: '',
+  port: MAIL_PORTS.starttls,
+  security: 'starttls',
+  check_certificate: true,
+  user: '',
+  password: '',
+  from_name: '',
+  from_address: '',
+}
 
-  return {
-    host: kept?.host ?? '',
-    port: kept?.port ?? MAIL_PORTS.starttls,
-    security: kept?.security ?? 'starttls',
-    user: kept?.user ?? '',
-    has_password: (kept?.password ?? '') !== '',
-    from_name: kept?.from_name ?? '',
-    from_address: kept?.from_address ?? '',
-    usual_from: usualFrom(deps),
-  }
+export const mailOf = (deps: Needs): MailSettings => {
+  const { password, ...shown } = keptMail(deps) ?? UNSET
+
+  return { ...shown, has_password: password !== '', usual_from: usualFrom(deps) }
 }
 
 export const mailServerOf = (deps: Needs): MailServer | undefined => {
   const kept = keptMail(deps)
   if (kept === undefined || kept.host === '') return undefined
 
-  const { host, port, security, user, password, from_name, from_address } = kept
+  const { from_name, from_address, ...server } = kept
   const usual = usualFrom(deps)
 
   return {
-    host,
-    port,
-    security,
-    user,
-    password,
+    ...server,
     from: { name: from_name || usual.name, address: from_address || usual.address },
   }
 }
 
-export const setMail = (deps: Needs, input: MailInput): MailSettings | { error: 'password' } => {
+export const setMail = (deps: Needs, input: MailInput): MailSettings | { error: 'user' | 'password' } => {
+  if (input.host !== '' && input.user === '' && input.password) return { error: 'user' }
+
   const known = keptMail(deps)
   const user = input.host === '' ? '' : input.user
   const same_host = known?.host.toLowerCase() === input.host.toLowerCase()

@@ -42,6 +42,7 @@ describe('mail settings', () => {
       host: '',
       port: 587,
       security: 'starttls',
+      check_certificate: true,
       user: '',
       has_password: false,
       from_name: '',
@@ -62,6 +63,7 @@ describe('mail settings', () => {
       host: 'smtp.example.org',
       port: 465,
       security: 'tls',
+      check_certificate: true,
       user: 'mailer',
       password: 's3cret',
       from: { name: 'Field notes', address: 'notes@example.org' },
@@ -93,6 +95,13 @@ describe('mail settings', () => {
     await save({ ...rest, host: '' })
     expect(await read()).toMatchObject({ host: '', user: '', has_password: false })
     expect(mailServerOf(deps)).toBeUndefined()
+  })
+
+  test('want a user name with a password', async () => {
+    const answer = await setup().save({ ...FILLED, user: '' })
+
+    expect(answer.statusCode).toBe(400)
+    expect(answer.json()).toEqual({ error: 'user' })
   })
 
   test.each([
@@ -190,6 +199,7 @@ describe('what was set in the environment', () => {
       host: 'smtp.example.org',
       port: 465,
       security: 'tls',
+      check_certificate: true,
       user: 'mailer@example.org',
       password: 'p@ss/word',
       from: { name: 'Comments', address: 'comments@example.org' },
@@ -208,10 +218,18 @@ describe('what was set in the environment', () => {
     ['smtp://mail.example.org', { port: 587, security: 'auto' }],
     ['smtp://mail.example.org:25?ignoreTLS=true', { port: 25, security: 'none' }],
     ['smtp://mail.example.org?requireTLS=true', { port: 587, security: 'starttls' }],
+    ['smtp://mail.example.org?requireTLS=1', { port: 587, security: 'starttls' }],
+    ['smtp://mail.example.org?ignoreTLS=1', { port: 587, security: 'none' }],
     ['smtps://mail.example.org:4465', { port: 4465, security: 'tls' }],
+    [
+      'smtps://mail.example.org?tls.rejectUnauthorized=false',
+      { port: 465, security: 'tls', check_certificate: false },
+    ],
+    ['smtps://any?service=gmail', { host: 'smtp.gmail.com', port: 465, security: 'tls' }],
   ])('%s keeps its meaning', (SMTP_URL, wanted) => {
     expect(mailServerOf(started({ SMTP_URL }).deps)).toEqual({
       host: 'mail.example.org',
+      check_certificate: true,
       user: '',
       password: '',
       from: { name: 'Oratorium', address: 'no-reply@comments.example.org' },
@@ -220,9 +238,12 @@ describe('what was set in the environment', () => {
   })
 
   test('says which options were left behind', () => {
-    const { warned } = started({ SMTP_URL: 'smtps://mail.example.org?tls.rejectUnauthorized=false' })
+    const { told, warned } = started({
+      SMTP_URL: 'smtps://mail.example.org?tls.servername=other&name=here',
+    })
 
-    expect(warned.join()).toContain('tls')
+    expect(warned.join()).toContain('name, tls.servername')
+    expect(told.join()).not.toContain('can be removed')
   })
 
   test('falls back to the usual sender when the old one cannot be read', () => {
@@ -232,7 +253,16 @@ describe('what was set in the environment', () => {
     expect(warned).toHaveLength(1)
   })
 
-  test.each(['mail.example.org', 'smtp://?service=gmail', 'http://mail.example.org'])(
+  test('keeps the address of a sender with a very long name', () => {
+    const { deps } = started({
+      SMTP_URL: 'smtps://mail.example.org',
+      MAIL_FROM: `${'Comments '.repeat(20)}<comments@example.org>`,
+    })
+
+    expect(mailServerOf(deps)?.from.address).toBe('comments@example.org')
+  })
+
+  test.each(['mail.example.org', 'smtp://?service=nowhere', 'http://mail.example.org'])(
     'leaves email off and warns for %s',
     (SMTP_URL) => {
       const { deps, told, warned } = started({ SMTP_URL })
@@ -252,7 +282,14 @@ describe('what was set in the environment', () => {
 })
 
 test('STARTTLS is either required, taken when offered, or ignored', () => {
-  const server = { host: 'a', port: 1, user: '', password: '', from: { name: '', address: '' } }
+  const server = {
+    host: 'a',
+    port: 1,
+    check_certificate: true,
+    user: '',
+    password: '',
+    from: { name: '', address: '' },
+  }
 
   expect(transportOf({ ...server, security: 'starttls' })).toMatchObject({ requireTLS: true, secure: false })
   expect(transportOf({ ...server, security: 'auto' })).toMatchObject({ requireTLS: false, ignoreTLS: false })

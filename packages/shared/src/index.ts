@@ -224,6 +224,7 @@ export interface MailSettings {
   host: string
   port: number
   security: MailSecurity
+  check_certificate: boolean
   user: string
   has_password: boolean
   from_name: string

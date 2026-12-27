@@ -1,8 +1,9 @@
-import type { AdminMe, ServerInfo } from '@oratorium/shared'
+import type { AdminMe, MailTest, ServerInfo } from '@oratorium/shared'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
 import {
   blockInputSchema,
+  mailInputSchema,
   operatorSchema,
   providerInputSchema,
   providerOrderSchema,
@@ -32,7 +33,7 @@ import {
   removeProvider,
   updateProvider,
 } from '../services/providers.ts'
-import { operatorOf, setOperator } from '../services/settings.ts'
+import { mailOf, mailServerOf, operatorOf, setMail, setOperator } from '../services/settings.ts'
 import { createSite, listSites, removeSite, updateSite } from '../services/sites.ts'
 
 const discoverSchema = z.object({ issuer: z.url({ protocol: /^https?$/ }).max(300) })
@@ -74,7 +75,6 @@ export const registerAdminRoutes = (app: FastifyInstance, deps: Deps): void => {
       const info: ServerInfo = {
         public_url: config.public_url,
         build: process.env.BUILD_SHA ?? 'dev',
-        mail: deps.send_mail !== undefined,
         image_count: countOf(db, image, undefined),
         image_bytes: Number(
           db
@@ -107,6 +107,51 @@ export const registerAdminRoutes = (app: FastifyInstance, deps: Deps): void => {
       setOperator(deps, input)
 
       return reply.send(operatorOf(deps))
+    }),
+  )
+
+  app.get(
+    '/api/admin/mail',
+    guarded((_request, reply) => reply.send(mailOf(deps))),
+  )
+
+  app.put(
+    '/api/admin/mail',
+    guarded((request, reply) => {
+      const input = bodyOf(mailInputSchema, request)
+      if (input === undefined) return fail(reply, 400, 'invalid')
+
+      const saved = setMail(deps, input)
+
+      return 'error' in saved ? fail(reply, 400, saved.error) : reply.send(saved)
+    }),
+  )
+
+  app.post(
+    '/api/admin/mail/test',
+    guarded(async (_request, reply, admin) => {
+      const server = mailServerOf(deps)
+      if (server === undefined) return fail(reply, 409, 'mail_off')
+      if (admin === 'setup' || admin.email === null) return fail(reply, 409, 'no_email')
+
+      const { email } = admin
+      const problem = await deps
+        .send_mail(
+          server,
+          {
+            to: [email],
+            subject: 'Test from Oratorium',
+            text: `Email from ${config.public_url} works. Site owners get the notices chosen for each site.`,
+          },
+          { hurry: true },
+        )
+        .then(
+          () => null,
+          (failure: unknown) => (failure instanceof Error ? failure.message : String(failure)),
+        )
+      const answer: MailTest = { sent_to: problem === null ? email : null, problem }
+
+      return reply.send(answer)
     }),
   )
 

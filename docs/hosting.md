@@ -6,6 +6,7 @@ version is in the [README](../README.md#run-it); this page has the rest.
 - [Start](#start)
 - [The proxy in front](#the-proxy-in-front)
 - [Settings](#settings)
+- [Email](#email)
 - [What it stores, and where](#what-it-stores-and-where)
 - [Privacy policy and terms](#privacy-policy-and-terms)
 - [Removing an account](#removing-an-account)
@@ -71,27 +72,44 @@ about 18 kB.
 | `PUBLIC_URL`     | `http://localhost:3000` | The server's own address.                                                                                            |
 | `DATA_DIR`       | `/data` in the image    | Where everything is stored.                                                                                          |
 | `PORT`           | `3000`                  | Port to listen on.                                                                                                   |
-| `SMTP_URL`       | none                    | Mail server for notices to site owners.                                                                              |
-| `MAIL_FROM`      | `no-reply@` your host   | Sender of those notices.                                                                                             |
 | `IMAGE_QUOTA_MB` | `100`                   | Room for pictures per person.                                                                                        |
 | `SOURCE_URL`     | this repository         | Where the source link points.                                                                                        |
 | `DEV_LOGIN`      | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                                        |
 | `DEV_FEDIVERSE`  | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see [Develop](../README.md#develop). |
+
+The rest is set in the admin, under **Settings**.
+
+## Email
+
+Oratorium can email site owners about new or waiting comments. Fill in your mail server under **Settings**
+in the admin, save, and press **Send a test**: it goes to your own address, and if the mail server refuses
+it, its answer is shown. Changes count from the next notice, without a restart. With the mail server left
+empty, no email is sent. What owners are told about is chosen for each site.
+
+Leave **Check the mail server's certificate** ticked unless the mail server is your own and made its
+certificate itself.
+
+The password cannot be read back in the admin, and has to be entered again when the mail server's name
+changes. It is stored readable in the database, because the mail server asks for it as it is.
+
+Earlier versions read `SMTP_URL` and `MAIL_FROM` from the environment. If they are still there at the first
+start after the update, they are copied into **Settings** once; the log says so, and names any options in
+the address that **Settings** has no place for. After that they are not read, and you can remove them.
 
 ## What it stores, and where
 
 Everything lives in the one folder mounted at `/data`. The server runs as user 1000 and has to be able
 to write there:
 
-| Path                       | What it is                                                                  |
-| -------------------------- | --------------------------------------------------------------------------- |
-| `oratorium.sqlite`         | Sites, people, comments with all their versions, provider settings.         |
-|                            | Also the access tokens of connected fediverse accounts: keep it private.    |
-| `oratorium.sqlite-wal/shm` | SQLite's write-ahead files. They belong to the database; keep them with it. |
-| `images/`                  | Pictures people added to comments, one file each (`.webp` or `.svg`).       |
-| `avatars/`                 | A small copy of each person's profile picture.                              |
-| `push-keys`                | The key pair push notifications are signed with. Keep it private.           |
-| `setup-token`              | The one-time setup secret. Useless once an admin exists.                    |
+| Path                       | What it is                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `oratorium.sqlite`         | Sites, people, comments with all their versions, provider settings.             |
+|                            | Also the tokens of connected fediverse accounts and the mail password: private. |
+| `oratorium.sqlite-wal/shm` | SQLite's write-ahead files. They belong to the database; keep them with it.     |
+| `images/`                  | Pictures people added to comments, one file each (`.webp` or `.svg`).           |
+| `avatars/`                 | A small copy of each person's profile picture.                                  |
+| `push-keys`                | The key pair push notifications are signed with. Keep it private.               |
+| `setup-token`              | The one-time setup secret. Useless once an admin exists.                        |
 
 Pictures are files, not rows: the database only keeps who uploaded each one, its type and its size.
 That keeps the database small and quick to copy. To back up, copy the whole folder while the container

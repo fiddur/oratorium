@@ -37,7 +37,7 @@ export const testDeps = (overrides: Partial<Deps> = {}, env: Record<string, stri
     public_host: () => Promise.resolve(true),
     sandbox: ({ kind, text }) =>
       Promise.resolve({ value: kind === 'markdown' ? renderMarkdown(text) : sanitiseSvg(text), busy: false }),
-    send_mail: (mail) => {
+    send_mail: (_server, mail) => {
       mails.push(mail)
 
       return Promise.resolve()

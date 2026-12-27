@@ -296,3 +296,38 @@ test('STARTTLS is either required, taken when offered, or ignored', () => {
   expect(transportOf({ ...server, security: 'none' })).toMatchObject({ ignoreTLS: true, secure: false })
   expect(transportOf({ ...server, security: 'tls' })).toMatchObject({ secure: true })
 })
+
+test('the certificate is checked unless the settings say otherwise', async () => {
+  const { deps, save, read } = setup()
+  const transport = () => {
+    const server = mailServerOf(deps)
+
+    return server === undefined ? undefined : transportOf(server)
+  }
+
+  await save(FILLED)
+  expect(transport()).toMatchObject({ host: 'smtp.example.org' })
+  expect(transport()).not.toHaveProperty('tls')
+
+  await save({ ...FILLED, check_certificate: false })
+  expect((await read()).check_certificate).toBe(false)
+  expect(transport()).toHaveProperty('tls', { rejectUnauthorized: false })
+})
+
+test('only a test is in a hurry', async () => {
+  const hurries: unknown[] = []
+  const { save, sendTest } = setup({
+    send_mail: (_server, _mail, options) => {
+      hurries.push(options?.hurry)
+
+      return Promise.resolve()
+    },
+  })
+  await save(FILLED)
+  await sendTest()
+
+  expect(hurries).toEqual([true])
+  expect(
+    transportOf({ ...FILLED, security: 'tls', check_certificate: true, from: { name: '', address: '' } }),
+  ).not.toHaveProperty('greetingTimeout')
+})

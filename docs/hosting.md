@@ -86,6 +86,9 @@ in the admin, save, and press **Send a test**: it goes to your own address, and 
 it, its answer is shown. Changes count from the next notice, without a restart. With the mail server left
 empty, no email is sent. What owners are told about is chosen for each site.
 
+Leave **Check the mail server's certificate** ticked unless the mail server is your own and made its
+certificate itself.
+
 The password cannot be read back in the admin, and has to be entered again when the mail server's name
 changes. It is stored readable in the database, because the mail server asks for it as it is.
 

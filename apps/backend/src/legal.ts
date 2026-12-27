@@ -1,28 +1,33 @@
+import type { Operator } from '@oratorium/shared'
+
 import type { Config } from './config.ts'
 import type { Html } from './html.ts'
 
 import { html } from './html.ts'
 import { shell } from './pages.ts'
 
-type Needs = Pick<Config, 'public_url' | 'operator' | 'source_url'>
+interface Needs {
+  config: Pick<Config, 'public_url' | 'source_url'>
+  operator: Operator
+}
 
 const UPDATED = '26 December 2026'
 
 const contactOf = (contact: string): Html =>
   html`<a href="${/^https?:/i.test(contact) ? contact : `mailto:${contact}`}">${contact}</a>`
 
-const runBy = ({ public_url, operator }: Needs): Html => {
-  const { host } = new URL(public_url)
+const runBy = ({ config, operator }: Needs): Html => {
+  const { host } = new URL(config.public_url)
   const { name, contact } = operator
 
   return html`<p>
       Oratorium at ${host} is a comment service. It is run by
-      ${name === undefined ? 'the person who set up this server' : html`<strong>${name}</strong>`}, called
-      “the operator” on this page.
+      ${name === '' ? 'the person who set up this server' : html`<strong>${name}</strong>`}, called “the
+      operator” on this page.
     </p>
     <p>
       ${
-        contact === undefined
+        contact === ''
           ? 'To reach the operator, write to the website where you saw the comments.'
           : html`You can reach the operator at ${contactOf(contact)}.`
       }
@@ -41,12 +46,12 @@ const page = (title: string, body: Html): string =>
     { document: true },
   )
 
-export const privacyPage = (config: Needs): string =>
+export const privacyPage = (needs: Needs): string =>
   page(
     'Privacy policy',
     html`<section>
         <h2>Who is responsible</h2>
-        ${runBy(config)}
+        ${runBy(needs)}
         <p>
           Websites that show comments from this server have their own owners and their own privacy policies.
           This page is about the comments only.
@@ -172,8 +177,8 @@ export const privacyPage = (config: Needs): string =>
       <section>
         <h2>How it is protected</h2>
         <p>
-          ${config.public_url.startsWith('https:') && 'Connections to the server are encrypted.'} Only the
-          operator has access to the server and its database, and your sign-ins are stored in a form that
+          ${needs.config.public_url.startsWith('https:') && 'Connections to the server are encrypted.'} Only
+          the operator has access to the server and its database, and your sign-ins are stored in a form that
           cannot be used to sign in as you.
         </p>
       </section>
@@ -202,12 +207,12 @@ export const privacyPage = (config: Needs): string =>
       </section>`,
   )
 
-export const termsPage = (config: Needs): string =>
+export const termsPage = (needs: Needs): string =>
   page(
     'Terms of use',
     html`<section>
         <h2>What this is</h2>
-        ${runBy(config)}
+        ${runBy(needs)}
         <p>
           By signing in or commenting you agree to these terms. The
           <a href="/privacy">privacy policy</a> says how your details are handled. Websites that show comments
@@ -269,7 +274,7 @@ export const termsPage = (config: Needs): string =>
         <h2>The software</h2>
         <p>
           Oratorium is free software under the GNU Affero General Public License. Its
-          <a href="${config.source_url}">source code</a> is open to everyone.
+          <a href="${needs.config.source_url}">source code</a> is open to everyone.
         </p>
       </section>`,
   )

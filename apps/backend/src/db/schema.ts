@@ -23,6 +23,11 @@ export const provider = sqliteTable('provider', {
   created_at: text('created_at').notNull(),
 })
 
+export const setting = sqliteTable('setting', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+})
+
 export const account = sqliteTable('account', {
   id: text('id').primaryKey(),
   kind: text('kind', { enum: ['local', 'remote'] })

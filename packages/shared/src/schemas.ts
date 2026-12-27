@@ -150,6 +150,17 @@ export const blockInputSchema = z.object({
 
 export type BlockInput = z.infer<typeof blockInputSchema>
 
+const CONTACT_SCHEMA = z.union([
+  z.literal(''),
+  z.email().max(200),
+  z.url({ protocol: /^https?$/, hostname: z.regexes.domain }).max(300),
+])
+
+export const operatorSchema = z.object({
+  name: z.string().trim().max(80),
+  contact: z.string().trim().pipe(CONTACT_SCHEMA),
+})
+
 export const roleInputSchema = z.object({ role: z.enum(roles) })
 
 export const pushTicketSchema = z.object({

@@ -16,6 +16,7 @@ import { awaitedIn, registerAuthRoutes } from './routes/auth.ts'
 import { registerModerationRoutes } from './routes/moderation.ts'
 import { registerPushRoutes } from './routes/push.ts'
 import { registerThreadRoutes } from './routes/thread.ts'
+import { operatorOf } from './services/settings.ts'
 import { listSites } from './services/sites.ts'
 
 const read = (file: string): string | undefined => (existsSync(file) ? readFileSync(file, 'utf8') : undefined)
@@ -117,15 +118,15 @@ export const buildApp = (deps: Deps, { logger = false }: { logger?: boolean } = 
   }
 
   for (const [address, made] of [
-    ['/privacy', privacyPage(config)],
-    ['/terms', termsPage(config)],
+    ['/privacy', privacyPage],
+    ['/terms', termsPage],
   ] as const) {
     app.get(address, (_request, reply) =>
       reply
         .type('text/html; charset=utf-8')
-        .header('cache-control', 'public, max-age=300')
+        .header('cache-control', 'no-cache')
         .header('content-security-policy', DOCUMENT_POLICY)
-        .send(made),
+        .send(made({ config, operator: operatorOf(deps) })),
     )
   }
 

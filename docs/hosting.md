@@ -66,19 +66,17 @@ about 18 kB.
 
 ## Settings
 
-| Variable           | Default                 | Meaning                                                                                                              |
-| ------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `PUBLIC_URL`       | `http://localhost:3000` | The server's own address.                                                                                            |
-| `DATA_DIR`         | `/data` in the image    | Where everything is stored.                                                                                          |
-| `PORT`             | `3000`                  | Port to listen on.                                                                                                   |
-| `SMTP_URL`         | none                    | Mail server for notices to site owners.                                                                              |
-| `MAIL_FROM`        | `no-reply@` your host   | Sender of those notices.                                                                                             |
-| `IMAGE_QUOTA_MB`   | `100`                   | Room for pictures per person.                                                                                        |
-| `SOURCE_URL`       | this repository         | Where the source link points.                                                                                        |
-| `OPERATOR_NAME`    | none                    | Who runs the server, shown on `/privacy` and `/terms`.                                                               |
-| `OPERATOR_CONTACT` | none                    | Email or web address for questions about those pages. Public.                                                        |
-| `DEV_LOGIN`        | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                                        |
-| `DEV_FEDIVERSE`    | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see [Develop](../README.md#develop). |
+| Variable         | Default                 | Meaning                                                                                                              |
+| ---------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`     | `http://localhost:3000` | The server's own address.                                                                                            |
+| `DATA_DIR`       | `/data` in the image    | Where everything is stored.                                                                                          |
+| `PORT`           | `3000`                  | Port to listen on.                                                                                                   |
+| `SMTP_URL`       | none                    | Mail server for notices to site owners.                                                                              |
+| `MAIL_FROM`      | `no-reply@` your host   | Sender of those notices.                                                                                             |
+| `IMAGE_QUOTA_MB` | `100`                   | Room for pictures per person.                                                                                        |
+| `SOURCE_URL`     | this repository         | Where the source link points.                                                                                        |
+| `DEV_LOGIN`      | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                                        |
+| `DEV_FEDIVERSE`  | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see [Develop](../README.md#develop). |
 
 ## What it stores, and where
 
@@ -105,11 +103,12 @@ Each person may store 100 MB of pictures (`IMAGE_QUOTA_MB`).
 ## Privacy policy and terms
 
 The server has a privacy policy at `/privacy` and terms of use at `/terms`, linked where people sign in.
-Google and Facebook ask for these addresses when you set up sign-in with them. Set `OPERATOR_NAME` and
-`OPERATOR_CONTACT` so the pages say who runs the server and how to reach you: people are told to write there
-to get a copy of their data or have their account removed. The pages describe what Oratorium itself does.
-Read them before you use them; they are not legal advice. They also promise what only you can keep: serve the
-site over HTTPS, and leave a provider's scopes at their default so no more is read than the policy says.
+Google and Facebook ask for these addresses when you set up sign-in with them. Fill in **Who runs this
+server** under **Settings** in the admin so the pages say who runs the server and how to reach you: people
+are told to write there to get a copy of their data or have their account removed. The pages describe what
+Oratorium itself does. Read them before you use them; they are not legal advice. They also promise what only
+you can keep: serve the site over HTTPS, and leave a provider's scopes at their default so no more is read
+than the policy says.
 
 ## Removing an account
 

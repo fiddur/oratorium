@@ -1,9 +1,9 @@
 # Handover: continuing Oratorium in another Claude project
 
 Written 25 December 2026, at the end of the session that rebuilt Oratorium. It is for a new Claude
-project that has only this repository to go on. `README.md` says how the thing works and
-`CLAUDE.md` holds the code conventions; this file holds what is in neither: where the work stands,
-what the owner asked for, how the work was run, and what is left.
+project that has only this repository to go on. `README.md` and the guides in `docs/` say how the
+thing works and `CLAUDE.md` holds the code conventions; this file holds what is in neither: where the
+work stands, what the owner asked for, how the work was run, and what is left.
 
 ## Where it stands
 
@@ -137,8 +137,8 @@ what Oratorium and Aurboda would each need, Webmention, and the order of work. I
 - **Later step, not started:** a site or page actor with an inbox, Webmention, a "reply from my
   server" button for people who do not want to sign in.
 
-What a server must answer for the built step is listed in the README under "Mastodon and the
-fediverse". That list is what Aurboda has to implement to work with it.
+What a server must answer for the built step is listed in `docs/fediverse.md`. That list is what
+Aurboda has to implement to work with it.
 
 ## Not tried, and known gaps
 
@@ -149,10 +149,9 @@ fediverse". That list is what Aurboda has to implement to work with it.
   for the same app and account, the `client_credentials` check of an app registration, and the
   limit of 60 replies listed without a token.
 - Real Google and Facebook sign-in are untried; sign-in ran against a stand-in provider.
-- The Ghost snippet in the README is untried on a real Ghost site, and byggvir has no setting for
-  the widget yet.
+- The Ghost snippet in `docs/embedding.md` is untried on a real Ghost site.
 - Access tokens for connected fediverse accounts are stored in the database as they are.
-- The widget is 19 kB with gzip (17 kB with brotli, the figure in the README); the first aim was
+- The widget is 20 kB with gzip (18 kB with brotli, the figure in the README); the first aim was
   about 10. Loading the editor only when someone
   starts writing would be the way down.
 - Push notifications were delivered through Mozilla's real push service to a scripted receiver, and shown

@@ -212,6 +212,11 @@ export interface AdminMe {
   providers: PublicProvider[]
 }
 
+export interface Operator {
+  name: string
+  contact: string
+}
+
 export interface ServerInfo {
   public_url: string
   build: string

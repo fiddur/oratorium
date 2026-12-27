@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
 import {
   blockInputSchema,
+  operatorSchema,
   providerInputSchema,
   providerOrderSchema,
   roleInputSchema,
@@ -31,6 +32,7 @@ import {
   removeProvider,
   updateProvider,
 } from '../services/providers.ts'
+import { operatorOf, setOperator } from '../services/settings.ts'
 import { createSite, listSites, removeSite, updateSite } from '../services/sites.ts'
 
 const discoverSchema = z.object({ issuer: z.url({ protocol: /^https?$/ }).max(300) })
@@ -88,6 +90,23 @@ export const registerAdminRoutes = (app: FastifyInstance, deps: Deps): void => {
       }
 
       return reply.send(info)
+    }),
+  )
+
+  app.get(
+    '/api/admin/operator',
+    guarded((_request, reply) => reply.send(operatorOf(deps))),
+  )
+
+  app.put(
+    '/api/admin/operator',
+    guarded((request, reply) => {
+      const input = bodyOf(operatorSchema, request)
+      if (input === undefined) return fail(reply, 400, 'invalid')
+
+      setOperator(deps, input)
+
+      return reply.send(operatorOf(deps))
     }),
   )
 

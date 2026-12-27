@@ -61,21 +61,24 @@ proxy_set_header X-Forwarded-For $remote_addr;
 client_max_body_size 12m;
 ```
 
+Oratorium sends the script for the page as it is, 55 kB. Turn compression on in the proxy to get it down to
+about 18 kB.
+
 ## Settings
 
-| Variable           | Default                 | Meaning                                                                                      |
-| ------------------ | ----------------------- | -------------------------------------------------------------------------------------------- |
-| `PUBLIC_URL`       | `http://localhost:3000` | The server's own address.                                                                    |
-| `DATA_DIR`         | `/data` in the image    | Where everything is stored.                                                                  |
-| `PORT`             | `3000`                  | Port to listen on.                                                                           |
-| `SMTP_URL`         | none                    | Mail server for notices to site owners.                                                      |
-| `MAIL_FROM`        | `no-reply@` your host   | Sender of those notices.                                                                     |
-| `IMAGE_QUOTA_MB`   | `100`                   | Room for pictures per person.                                                                |
-| `SOURCE_URL`       | this repository         | Where the source link points.                                                                |
-| `OPERATOR_NAME`    | none                    | Who runs the server, shown on `/privacy` and `/terms`.                                       |
-| `OPERATOR_CONTACT` | none                    | Email or web address for questions about those pages. Public.                                |
-| `DEV_LOGIN`        | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                |
-| `DEV_FEDIVERSE`    | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see Develop. |
+| Variable           | Default                 | Meaning                                                                                                              |
+| ------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`       | `http://localhost:3000` | The server's own address.                                                                                            |
+| `DATA_DIR`         | `/data` in the image    | Where everything is stored.                                                                                          |
+| `PORT`             | `3000`                  | Port to listen on.                                                                                                   |
+| `SMTP_URL`         | none                    | Mail server for notices to site owners.                                                                              |
+| `MAIL_FROM`        | `no-reply@` your host   | Sender of those notices.                                                                                             |
+| `IMAGE_QUOTA_MB`   | `100`                   | Room for pictures per person.                                                                                        |
+| `SOURCE_URL`       | this repository         | Where the source link points.                                                                                        |
+| `OPERATOR_NAME`    | none                    | Who runs the server, shown on `/privacy` and `/terms`.                                                               |
+| `OPERATOR_CONTACT` | none                    | Email or web address for questions about those pages. Public.                                                        |
+| `DEV_LOGIN`        | off                     | `1` adds a test sign-in and a `/demo` page. Not for real use.                                                        |
+| `DEV_FEDIVERSE`    | none                    | With `DEV_LOGIN=1`: the address of a test server to sign in at over plain HTTP, see [Develop](../README.md#develop). |
 
 ## What it stores, and where
 

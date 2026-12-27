@@ -1,6 +1,6 @@
 # Oratorium and the fediverse: options and suggestions
 
-Copied on 25 December 2026 from the notes kept during the rebuild. See `docs/handover.md`. The sections before “Decided for the first fediverse step” are options that were weighed, not what was built; for what was built, the README is the authority.
+Copied on 25 December 2026 from the notes kept during the rebuild. See `docs/handover.md`. The sections before “Decided for the first fediverse step” are options that were weighed, not what was built; for what was built, `docs/fediverse.md` is the authority.
 
 ## Commenting with a fediverse account
 

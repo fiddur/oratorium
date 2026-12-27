@@ -16,7 +16,7 @@ person can still read and sign in but cannot write, edit or upload.
 Each site chooses one of three: publish right away, hold a person's first comment, or hold everything.
 Where everything is held, an edit to an approved comment waits for approval again.
 
-![A site owner sees waiting comments on the page itself, with Approve, Hide and Block](images/owner.png)
+![Waiting comments as the admin sees them on the page: Approve, Hide and Block. A site owner gets Approve and Hide.](images/owner.png)
 
 Owners approve and hide on the page itself or in the queue in the admin:
 

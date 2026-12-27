@@ -13,10 +13,10 @@ markdown with a live preview and pictures.
 
 ## What you get
 
-- **One script tag on the page.** About 17 kB compressed (brotli; 19 kB with gzip), no trackers and no
+- **One script tag on the page.** About 18 kB compressed (brotli; 20 kB with gzip), no trackers and no
   cookies. The comments take the page's font and colours, in English or Swedish.
-- **Sign-in you choose.** Google, Microsoft, GitLab, Keycloak, Authentik or anything else that speaks
-  OpenID Connect, Facebook, and Mastodon. One button per provider you switch on.
+- **Sign-in you choose.** Anything that speaks OpenID Connect (Google, Microsoft, GitLab, Keycloak,
+  Authentik), Facebook, and Mastodon-compatible servers. One button per provider you switch on.
 - **Markdown with a live preview and pictures.** Replies one level deep. Every edit is kept (up to 30 per
   comment), and readers can open the earlier versions.
 - **Reviews with stars**, for the sites that want them, with the average above the comments.
@@ -25,7 +25,7 @@ markdown with a live preview and pictures.
 - **Notifications and the fediverse.** People can get push notifications about replies and pages they
   follow. A comment can also go out as a post from the writer's own Mastodon account, and replies made
   there show under it.
-- **Yours to run.** One container, one SQLite file.
+- **Yours to run.** One container (amd64), one SQLite file.
 
 <p align="center">
   <img src="docs/images/compose.png" width="49%" alt="The preview of a comment being written, with bold text, a list, a link, a quote and five stars" />
@@ -33,7 +33,7 @@ markdown with a live preview and pictures.
 </p>
 
 <p align="center">
-  <img src="docs/images/owner.png" width="39%" alt="A site owner sees waiting comments on the page, with Approve, Hide and Block" />
+  <img src="docs/images/owner.png" width="39%" alt="Waiting comments as the admin sees them on the page, with Approve, Hide and Block" />
   <img src="docs/images/queue.png" width="59%" alt="The queue in the admin, with two comments waiting for approval" />
 </p>
 
@@ -53,7 +53,8 @@ services:
       - ./data:/data
 ```
 
-Put the address people will use in `.env`, start it, and put it behind a proxy that speaks HTTPS:
+Save that as `docker-compose.yml`, put the address people will use in `.env`, start it, and put it behind
+a proxy that speaks HTTPS:
 
 ```bash
 mkdir -p data && sudo chown 1000:1000 data

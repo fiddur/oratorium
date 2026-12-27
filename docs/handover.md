@@ -142,13 +142,15 @@ Aurboda has to implement to work with it.
 
 ## Not tried, and known gaps
 
-- No real fediverse server has been used: not Mastodon, not GoToSocial, not Aurboda. Everything
-  ran against the pretend servers in `apps/backend/src/testing/mastodon.ts` and
-  `tryouts/mastodon.mjs`. The first real sign-in is the most valuable next test. Things that rest
-  on reading Mastodon's source rather than on running it: that the same token is handed out again
-  for the same app and account, the `client_credentials` check of an app registration, and the
-  limit of 60 replies listed without a token.
-- Real Google and Facebook sign-in are untried; sign-in ran against a stand-in provider.
+- Sign-in with a real Mastodon account works on the owner's site. GoToSocial and Aurboda are untried,
+  and nothing here records that a comment has gone out as a post from a real account or that replies
+  to one have been fetched: that part ran against the pretend servers in
+  `apps/backend/src/testing/mastodon.ts` and `tryouts/mastodon.mjs`. Things that rest on reading
+  Mastodon's source rather than on running it: that the same token is handed out again for the same
+  app and account, the `client_credentials` check of an app registration, and the limit of 60 replies
+  listed without a token.
+- Real Google sign-in works on the owner's site. Facebook sign-in is untried; it ran against a
+  stand-in provider.
 - The Ghost snippet in `docs/embedding.md` is untried on a real Ghost site.
 - Access tokens for connected fediverse accounts are stored in the database as they are.
 - The widget is 20 kB with gzip (18 kB with brotli, the figure in the README); the first aim was

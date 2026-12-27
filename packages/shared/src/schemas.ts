@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import {
   lineOf,
+  mailSecurities,
   MARKDOWN_MAX,
   moderationModes,
   MOST_TAGS,
@@ -160,6 +161,29 @@ export const operatorSchema = z.object({
   name: z.string().trim().max(80),
   contact: z.string().trim().pipe(CONTACT_SCHEMA),
 })
+
+const HOST_RE = /^[a-z0-9_]([a-z0-9_.-]{0,251}[a-z0-9_])?\.?$/i
+
+const MAILBOX_RE = /^[^\s@<>",;:()[\]\\]+@[^\s@<>",;:()[\]\\]+$/
+
+export const mailInputSchema = z.object({
+  host: z
+    .string()
+    .trim()
+    .pipe(z.union([z.literal(''), z.string().regex(HOST_RE), z.ipv6()])),
+  port: z.number().int().min(1).max(65_535),
+  security: z.enum(mailSecurities),
+  user: z.string().trim().max(300),
+  password: z.string().max(500).optional(),
+  from_name: lineSchema(80),
+  from_address: z
+    .string()
+    .trim()
+    .max(200)
+    .pipe(z.union([z.literal(''), z.string().regex(MAILBOX_RE)])),
+})
+
+export type MailInput = z.infer<typeof mailInputSchema>
 
 export const roleInputSchema = z.object({ role: z.enum(roles) })
 

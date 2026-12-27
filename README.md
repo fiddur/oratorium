@@ -131,7 +131,8 @@ Mastodon server on port 3999. Start the backend with `DEV_FEDIVERSE=http://local
 add a provider of the kind Mastodon, and type `localhost:3999` as the server when signing in.
 `http://localhost:3999/` lists what was posted and lets you answer it.
 `node tryouts/fediverse.cjs http://localhost:3000 http://localhost:3999` walks through it in a browser.
-`node tryouts/push.cjs http://localhost:3000` turns notifications on with a pretend push service. All three
+`node tryouts/push.cjs http://localhost:3000` turns notifications on with a pretend push service, and
+`node tryouts/mail.cjs http://localhost:3000` sets up email with a pretend mail server. All four
 walk-throughs expect a freshly seeded data folder of their own.
 
 `pnpm check` and `pnpm test` run the type checks, the linter and the tests. Changes go to the `develop`

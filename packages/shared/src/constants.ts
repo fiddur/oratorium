@@ -22,4 +22,8 @@ export const pushLanguages = ['en', 'sv'] as const
 
 export const roles = ['user', 'admin'] as const
 
+export const mailSecurities = ['tls', 'starttls', 'auto', 'none'] as const
+
+export const MAIL_PORTS = { tls: 465, starttls: 587, auto: 587, none: 25 } as const
+
 export const lineOf = (value: string): string => value.replaceAll(/\p{Cc}/gu, ' ').trim()

@@ -1,5 +1,6 @@
-import type { Operator, ServerInfo } from '@oratorium/shared'
+import type { MailSecurity, MailSettings, MailTest, Operator, ServerInfo } from '@oratorium/shared'
 
+import { MAIL_PORTS, mailSecurities } from '@oratorium/shared'
 import { useState } from 'preact/hooks'
 
 import type { Api } from '../api.ts'
@@ -95,10 +96,275 @@ const OperatorForm = ({ api, operator }: { api: Api; operator: Operator }) => {
   )
 }
 
+const SECURITY: Record<MailSecurity, string> = {
+  tls: 'TLS from the start',
+  starttls: 'STARTTLS, always',
+  auto: 'STARTTLS if the server offers it',
+  none: 'No encryption',
+}
+
+const SECURITY_HINTS: Record<MailSecurity, string> = {
+  tls: 'Usual on port 465.',
+  starttls: 'Usual on port 587. Nothing is sent unless the connection is encrypted.',
+  auto: 'Without the offer, everything is sent readable, also the password.',
+  none: 'Everything is sent readable, also the password. For a mail server on the same machine.',
+}
+
+interface MailDraft {
+  host: string
+  port: string
+  security: MailSecurity
+  user: string
+  password: string
+  from_name: string
+  from_address: string
+}
+
+const mailDraftOf = (mail: MailSettings): MailDraft => ({
+  host: mail.host,
+  port: String(mail.port),
+  security: mail.security,
+  user: mail.user,
+  password: '',
+  from_name: mail.from_name,
+  from_address: mail.from_address,
+})
+
+const sameDraft = (a: MailDraft, b: MailDraft): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+const mailBodyOf = ({ port, password, ...rest }: MailDraft) => ({
+  ...rest,
+  port: Number(port),
+  ...(password === '' ? {} : { password }),
+})
+
+const MAIL_SPECIAL = {
+  invalid: 'Something is not right. Check the server name, the port and the sender’s address.',
+  password: 'Enter the password. It has to be entered again when the mail server changes.',
+  mail_off: 'There is no mail server to send with. Fill it in and save first.',
+  no_email: 'Your account has no email address to send a test to. Sign in with a provider that shares one.',
+}
+
+interface MailPartProps {
+  draft: MailDraft
+  set: (change: Partial<MailDraft>) => void
+  mail: MailSettings
+}
+
+const MailServerFields = ({ draft, set, mail }: MailPartProps) => {
+  const kept = mail.has_password && draft.host.trim().toLowerCase() === mail.host.toLowerCase()
+
+  const secure = (security: MailSecurity) =>
+    set(
+      draft.port === String(MAIL_PORTS[draft.security])
+        ? { security, port: String(MAIL_PORTS[security]) }
+        : { security },
+    )
+
+  return (
+    <>
+      <div class="f">
+        <label for="m-host">Mail server</label>
+        <input
+          id="m-host"
+          class="field mono"
+          type="text"
+          maxLength={253}
+          autocapitalize="none"
+          spellcheck={false}
+          placeholder="smtp.example.org"
+          aria-describedby="m-host-help"
+          value={draft.host}
+          onInput={(event) => set({ host: event.currentTarget.value })}
+        />
+        <small id="m-host-help">Leave empty to send no email.</small>
+      </div>
+      <div class="pair">
+        <div class="f">
+          <label for="m-security">Encryption</label>
+          <select
+            id="m-security"
+            class="field"
+            aria-describedby="m-security-help"
+            value={draft.security}
+            onChange={(event) => {
+              const chosen = mailSecurities.find((known) => known === event.currentTarget.value)
+              if (chosen !== undefined) secure(chosen)
+            }}
+          >
+            {mailSecurities.map((security) => (
+              <option key={security} value={security}>
+                {SECURITY[security]}
+              </option>
+            ))}
+          </select>
+          <small id="m-security-help">{SECURITY_HINTS[draft.security]}</small>
+        </div>
+        <div class="f">
+          <label for="m-port">Port</label>
+          <input
+            id="m-port"
+            class="field"
+            type="number"
+            required
+            min={1}
+            max={65535}
+            value={draft.port}
+            onInput={(event) => set({ port: event.currentTarget.value })}
+          />
+        </div>
+      </div>
+      <div class="pair">
+        <div class="f">
+          <label for="m-user">User name</label>
+          <input
+            id="m-user"
+            class="field"
+            type="text"
+            maxLength={300}
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck={false}
+            aria-describedby="m-user-help"
+            value={draft.user}
+            onInput={(event) => set({ user: event.currentTarget.value })}
+          />
+          <small id="m-user-help">Leave empty if the mail server asks for none.</small>
+        </div>
+        <div class="f">
+          <label for="m-password">Password</label>
+          <input
+            id="m-password"
+            class="field"
+            type="password"
+            maxLength={500}
+            autocomplete="new-password"
+            placeholder={kept ? 'Saved. Leave empty to keep it.' : ''}
+            aria-describedby="m-password-help"
+            value={draft.password}
+            onInput={(event) => set({ password: event.currentTarget.value })}
+          />
+          <small id="m-password-help">Cannot be read back.</small>
+        </div>
+      </div>
+    </>
+  )
+}
+
+const MailSenderFields = ({ draft, set, mail }: MailPartProps) => (
+  <div class="pair">
+    <div class="f">
+      <label for="m-from-name">Sender’s name</label>
+      <input
+        id="m-from-name"
+        class="field"
+        type="text"
+        maxLength={80}
+        placeholder={mail.usual_from.name}
+        value={draft.from_name}
+        onInput={(event) => set({ from_name: event.currentTarget.value })}
+      />
+    </div>
+    <div class="f">
+      <label for="m-from-address">Sender’s address</label>
+      <input
+        id="m-from-address"
+        class="field"
+        type="text"
+        inputMode="email"
+        maxLength={200}
+        autocapitalize="none"
+        spellcheck={false}
+        placeholder={mail.usual_from.address}
+        aria-describedby="m-from-help"
+        value={draft.from_address}
+        onInput={(event) => set({ from_address: event.currentTarget.value })}
+      />
+      <small id="m-from-help">Many mail servers only accept an address of your own there.</small>
+    </div>
+  </div>
+)
+
+const MailForm = ({ api, given }: { api: Api; given: MailSettings }) => {
+  const [mail, setMail] = useState(given)
+  const [draft, setDraft] = useState(() => mailDraftOf(given))
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState('')
+  const [failure, setFailure] = useState<unknown>()
+  const set = (change: Partial<MailDraft>) => setDraft((was) => ({ ...was, ...change }))
+  const saved = sameDraft(draft, mailDraftOf(mail))
+
+  const run = (work: () => Promise<void>, now = '') => {
+    setBusy(true)
+    setSaid(now)
+    setFailure(undefined)
+    void work()
+      .catch((caught: unknown) => {
+        setSaid('')
+        setFailure(caught)
+      })
+      .then(() => setBusy(false))
+  }
+
+  const save = () =>
+    run(async () => {
+      const kept = await api.put<MailSettings>('/api/admin/mail', mailBodyOf(draft))
+      setMail(kept)
+      setDraft(mailDraftOf(kept))
+      setSaid(kept.host === '' ? 'Saved. No email is sent.' : 'Saved. Send a test to see that it works.')
+    })
+
+  const test = () =>
+    run(async () => {
+      const { sent_to, problem } = await api.post<MailTest>('/api/admin/mail/test')
+      setSaid(problem === null ? `The mail server accepted a test to ${sent_to}. Look for it there.` : '')
+      if (problem !== null) setFailure(`The test could not be sent: ${problem}`)
+    }, 'Sending…')
+
+  return (
+    <form
+      class="card form"
+      aria-labelledby="mail"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save()
+      }}
+    >
+      <div>
+        <h2 id="mail">Email</h2>
+        <p class="hint">
+          The mail server that sends site owners notices about comments. What they are told about is chosen
+          for each <a href="/admin/sites">site</a>.
+        </p>
+      </div>
+      <MailServerFields draft={draft} set={set} mail={mail} />
+      <MailSenderFields draft={draft} set={set} mail={mail} />
+      <Problem failure={failure} special={MAIL_SPECIAL} />
+      <div class="row">
+        <button type="submit" class="button primary" disabled={busy}>
+          Save
+        </button>
+        <button
+          type="button"
+          class="button"
+          disabled={busy || !saved || mail.host === ''}
+          title={saved && mail.host !== '' ? undefined : 'Fill in the mail server and save first.'}
+          onClick={test}
+        >
+          Send a test
+        </button>
+        <Said>{said}</Said>
+      </div>
+    </form>
+  )
+}
+
 export const Settings = ({ api }: Page) => {
   const info = useLoad(() => api.get<ServerInfo>('/api/admin/info'), [])
 
   const operator = useLoad(() => api.get<Operator>('/api/admin/operator'), [])
+
+  const mail = useLoad(() => api.get<MailSettings>('/api/admin/mail'), [])
 
   useTitle('Settings')
 
@@ -107,8 +373,9 @@ export const Settings = ({ api }: Page) => {
       <div class="crumbs">
         <h1>Settings</h1>
       </div>
-      <Problem failure={operator.failure ?? info.failure} />
+      <Problem failure={operator.failure ?? mail.failure ?? info.failure} />
       {operator.data === undefined ? null : <OperatorForm api={api} operator={operator.data} />}
+      {mail.data === undefined ? null : <MailForm api={api} given={mail.data} />}
       {info.data === undefined ? null : (
         <section class="card form" aria-labelledby="about">
           <div>
@@ -123,16 +390,6 @@ export const Settings = ({ api }: Page) => {
             <dt>Version</dt>
             <dd>
               <code class="mono">{info.data.build}</code>
-            </dd>
-            <dt>Email notices</dt>
-            <dd>
-              {info.data.mail ? (
-                'Set up. Site owners get the notices chosen for each site.'
-              ) : (
-                <>
-                  Not set up. Set <code class="mono">SMTP_URL</code> to send notices to site owners.
-                </>
-              )}
             </dd>
             <dt>Pictures stored</dt>
             <dd>

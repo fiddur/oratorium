@@ -7,6 +7,7 @@ import type { SiteRow } from './comments.ts'
 
 import { account, page, siteOwner } from '../db/schema.ts'
 import { excerptOf } from './markdown.ts'
+import { mailServerOf } from './settings.ts'
 
 const recipients = ({ db }: Pick<Deps, 'db'>, siteId: string, authorId: string | undefined): string[] =>
   db
@@ -59,13 +60,14 @@ export const notifyOwners = async (
   made: Noticed,
   allowed: () => boolean,
 ): Promise<void> => {
-  if (deps.send_mail === undefined || !wanted(row, made)) return
+  const server = mailServerOf(deps)
+  if (server === undefined || !wanted(row, made)) return
 
   const to = recipients(deps, row.id, made.author?.id)
   if (to.length === 0 || !allowed()) return
 
   try {
-    await deps.send_mail({ to, ...mailFor(deps, row, pageId, made) })
+    await deps.send_mail(server, { to, ...mailFor(deps, row, pageId, made) })
   } catch (failure) {
     deps.warn(`Could not send the owner notice for ${row.id}: ${String(failure)}`)
   }

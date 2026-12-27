@@ -6,10 +6,11 @@ import { buildApp } from './app.ts'
 import { readConfig } from './config.ts'
 import { createDb } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
-import { createMailer } from './mail.ts'
+import { sendMail } from './mail.ts'
 import { adminExists } from './services/accounts.ts'
 import { checkReplies, createMemory } from './services/fedi-replies.ts'
 import { resumeShares } from './services/fediverse.ts'
+import { importMail } from './services/mail-import.ts'
 import { isPublicHost } from './services/net.ts'
 import { createPace } from './services/pace.ts'
 import { endLapsed } from './services/push.ts'
@@ -32,12 +33,13 @@ const deps: Deps = {
   fetch,
   public_host: isPublicHost,
   sandbox: sandbox.run,
-  send_mail: createMailer(config),
+  send_mail: sendMail,
   warn: (message) => app.log.warn(message),
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }
 
 const app = buildApp(deps, { logger: true })
+importMail({ ...deps, tell: (message) => app.log.info(message) }, process.env)
 
 const mayNotify = createPace(NOTICES_AN_HOUR, 3_600_000)
 const memory = createMemory()

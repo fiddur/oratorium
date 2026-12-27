@@ -1,5 +1,6 @@
 import type {
   commentStatuses,
+  mailSecurities,
   moderationModes,
   notifyModes,
   providerKinds,
@@ -14,6 +15,8 @@ export type ModerationMode = (typeof moderationModes)[number]
 export type NotifyMode = (typeof notifyModes)[number]
 
 export type ProviderKind = (typeof providerKinds)[number]
+
+export type MailSecurity = (typeof mailSecurities)[number]
 
 export type CommentStatus = (typeof commentStatuses)[number]
 
@@ -217,10 +220,25 @@ export interface Operator {
   contact: string
 }
 
+export interface MailSettings {
+  host: string
+  port: number
+  security: MailSecurity
+  user: string
+  has_password: boolean
+  from_name: string
+  from_address: string
+  usual_from: { name: string; address: string }
+}
+
+export interface MailTest {
+  sent_to: string | null
+  problem: string | null
+}
+
 export interface ServerInfo {
   public_url: string
   build: string
-  mail: boolean
   image_count: number
   image_bytes: number
   database_bytes: number
@@ -229,6 +247,8 @@ export interface ServerInfo {
 
 export {
   commentStatuses,
+  MAIL_PORTS,
+  mailSecurities,
   MARKDOWN_MAX,
   moderationModes,
   MOST_TAGS,

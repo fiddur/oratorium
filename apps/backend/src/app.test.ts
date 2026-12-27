@@ -42,6 +42,21 @@ const setup = async (overrides: Record<string, unknown> = {}, deps: Partial<Deps
   })
   expect(created.statusCode).toBe(201)
 
+  const mail = await made.app.inject({
+    method: 'PUT',
+    url: '/api/admin/mail',
+    headers: admin.headers,
+    payload: {
+      host: 'smtp.example.org',
+      port: 587,
+      security: 'starttls',
+      user: '',
+      from_name: '',
+      from_address: '',
+    },
+  })
+  expect(mail.statusCode).toBe(200)
+
   const post = (
     who: { headers: Record<string, string> },
     markdown: string,
